@@ -1,319 +1,118 @@
 
-name: Build Nova Utility
+package com.nova.client;
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.Click;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.text.Text;
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+public class NovaScreen extends Screen {
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+    private static final int PANEL_WIDTH = 310;
+    private static final int PANEL_HEIGHT = 225;
 
-      - name: Setup Java 25
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
+    public NovaScreen() {
+        super(Text.literal("Nova Utility"));
+    }
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.2.1'
+    @Override
+    public void render(DrawContext ctx, int mouseX, int mouseY,
+                       float delta) {
+        renderBackground(ctx, mouseX, mouseY, delta);
 
-      - name: Generate project
-        shell: bash
-        run: |
-          mkdir -p src/main/java/com/nova/client
-          mkdir -p src/main/resources
+        int x = (width - PANEL_WIDTH) / 2;
+        int y = (height - PANEL_HEIGHT) / 2;
 
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  maven { url = 'https://maven.fabricmc.net/' }
-                  gradlePluginPortal()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = 'NovaUtility'
-          EOF
+        ctx.fill(x, y, x + PANEL_WIDTH, y + PANEL_HEIGHT, 0xF0181B25);
+        ctx.fill(x, y, x + PANEL_WIDTH, y + 3, 0xFF35BFFF);
 
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2G
-          org.gradle.parallel=true
-          minecraft_version=1.21.11
-          yarn_mappings=1.21.11+build.4
-          loader_version=0.18.4
-          fabric_api_version=0.141.1+1.21.11
-          mod_version=1.0.0
-          maven_group=com.nova
-          archives_base_name=nova-utility
-          EOF
+        ctx.drawTextWithShadow(
+            textRenderer, Text.literal("NOVA"),
+            x + 16, y + 14, 0xFF35BFFF
+        );
 
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'net.fabricmc.fabric-loom-remap' version '1.14-SNAPSHOT'
-              id 'maven-publish'
-          }
+        ctx.drawTextWithShadow(
+            textRenderer, Text.literal("UTILITY CLIENT / 1.21.11"),
+            x + 80, y + 14, 0xFFFFFFFF
+        );
 
-          version = project.mod_version
-          group = project.maven_group
+        ctx.fill(x + 12, y + 35, x + PANEL_WIDTH - 12,
+                 y + 36, 0xFF343B4A);
 
-          base {
-              archivesName = project.archives_base_name
-          }
+        ctx.drawTextWithShadow(
+            textRenderer, Text.literal("VISUAL MODULES"),
+            x + 16, y + 43, 0xFF8C9BAD
+        );
 
-          repositories {
-              mavenCentral()
-          }
+        drawModule(ctx, x, y, 55, "FPS Counter", NovaClient.fps);
+        drawModule(ctx, x, y, 95, "Coordinates", NovaClient.coordinates);
+        drawModule(ctx, x, y, 135, "Watermark", NovaClient.watermark);
 
-          dependencies {
-              minecraft "com.mojang:minecraft:${project.minecraft_version}"
-              mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-              modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-              modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-          }
+        ctx.drawTextWithShadow(
+            textRenderer,
+            Text.literal("RIGHT SHIFT - CLOSE MENU"),
+            x + 16, y + 194, 0xFF8C9BAD
+        );
 
-          tasks.withType(JavaCompile).configureEach {
-              options.release = 21
-              options.encoding = 'UTF-8'
-          }
+        super.render(ctx, mouseX, mouseY, delta);
+    }
 
-          java {
-              sourceCompatibility = JavaVersion.VERSION_21
-              targetCompatibility = JavaVersion.VERSION_21
-          }
-          EOF
+    private void drawModule(DrawContext ctx, int x, int y,
+                            int offset, String name, boolean enabled) {
+        int top = y + offset;
 
-          cat > src/main/resources/fabric.mod.json <<'EOF'
-          {
-            "schemaVersion": 1,
-            "id": "nova",
-            "version": "1.0.0",
-            "name": "Nova Utility",
-            "description": "A lightweight client-side utility mod.",
-            "environment": "client",
-            "entrypoints": {
-              "client": ["com.nova.client.NovaClient"]
-            },
-            "depends": {
-              "fabricloader": ">=0.18.0",
-              "minecraft": "~1.21.11",
-              "java": ">=21",
-              "fabric-api": "*"
+        ctx.fill(x + 12, top, x + PANEL_WIDTH - 12,
+                 top + 32, 0xFF252B38);
+
+        ctx.drawTextWithShadow(
+            textRenderer, Text.literal(name),
+            x + 22, top + 12, 0xFFFFFFFF
+        );
+
+        int color = enabled ? 0xFF35BFFF : 0xFF626A78;
+
+        ctx.fill(x + PANEL_WIDTH - 61, top + 7,
+                 x + PANEL_WIDTH - 22, top + 25, color);
+
+        ctx.drawCenteredTextWithShadow(
+            textRenderer,
+            Text.literal(enabled ? "ON" : "OFF"),
+            x + PANEL_WIDTH - 41, top + 12, 0xFFFFFFFF
+        );
+    }
+
+    @Override
+    public boolean mouseClicked(Click click, boolean doubled) {
+        if (click.button() == 0) {
+            double mouseX = click.x();
+            double mouseY = click.y();
+
+            int x = (width - PANEL_WIDTH) / 2;
+            int y = (height - PANEL_HEIGHT) / 2;
+
+            if (mouseX >= x + 12 && mouseX <= x + PANEL_WIDTH - 12) {
+                if (mouseY >= y + 55 && mouseY <= y + 87) {
+                    NovaClient.fps = !NovaClient.fps;
+                    return true;
+                }
+
+                if (mouseY >= y + 95 && mouseY <= y + 127) {
+                    NovaClient.coordinates = !NovaClient.coordinates;
+                    return true;
+                }
+
+                if (mouseY >= y + 135 && mouseY <= y + 167) {
+                    NovaClient.watermark = !NovaClient.watermark;
+                    return true;
+                }
             }
-          }
-          EOF
+        }
 
-          cat > src/main/java/com/nova/client/NovaClient.java <<'EOF'
-          package com.nova.client;
+        return super.mouseClicked(click, doubled);
+    }
 
-          import net.fabricmc.api.ClientModInitializer;
-          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-          import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
-          import net.minecraft.client.MinecraftClient;
-          import net.minecraft.text.Text;
-          import org.lwjgl.glfw.GLFW;
-
-          public class NovaClient implements ClientModInitializer {
-              public static boolean fps = true;
-              public static boolean coordinates = true;
-              public static boolean watermark = true;
-
-              private boolean shiftWasDown = false;
-
-              @Override
-              public void onInitializeClient() {
-                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
-                      boolean down = GLFW.glfwGetKey(
-                          client.getWindow().getHandle(),
-                          GLFW.GLFW_KEY_RIGHT_SHIFT
-                      ) == GLFW.GLFW_PRESS;
-
-                      if (down && !shiftWasDown) {
-                          if (client.currentScreen instanceof NovaScreen) {
-                              client.setScreen(null);
-                          } else if (client.currentScreen == null) {
-                              client.setScreen(new NovaScreen());
-                          }
-                      }
-
-                      shiftWasDown = down;
-                  });
-
-                  HudRenderCallback.EVENT.register((context, tickCounter) -> {
-                      MinecraftClient client = MinecraftClient.getInstance();
-
-                      if (client.player == null || client.options.hudHidden) {
-                          return;
-                      }
-
-                      int y = 8;
-
-                      if (watermark) {
-                          context.drawTextWithShadow(
-                              client.textRenderer,
-                              Text.literal("§bNOVA §7UTILITY"),
-                              8, y, 0xFFFFFF
-                          );
-                          y += 12;
-                      }
-
-                      if (fps) {
-                          context.drawTextWithShadow(
-                              client.textRenderer,
-                              Text.literal("§bFPS §f" + client.getCurrentFps()),
-                              8, y, 0xFFFFFF
-                          );
-                          y += 12;
-                      }
-
-                      if (coordinates) {
-                          var pos = client.player.getBlockPos();
-                          context.drawTextWithShadow(
-                              client.textRenderer,
-                              Text.literal("§bXYZ §f" +
-                                  pos.getX() + " " +
-                                  pos.getY() + " " +
-                                  pos.getZ()),
-                              8, y, 0xFFFFFF
-                          );
-                      }
-                  });
-              }
-          }
-          EOF
-
-          cat > src/main/java/com/nova/client/NovaScreen.java <<'EOF'
-          package com.nova.client;
-
-          import net.minecraft.client.gui.DrawContext;
-          import net.minecraft.client.gui.screen.Screen;
-          import net.minecraft.text.Text;
-
-          public class NovaScreen extends Screen {
-
-              private static final int PANEL_WIDTH = 310;
-              private static final int PANEL_HEIGHT = 225;
-
-              public NovaScreen() {
-                  super(Text.literal("Nova Utility"));
-              }
-
-              @Override
-              public void render(DrawContext ctx, int mouseX, int mouseY,
-                                 float delta) {
-                  renderBackground(ctx, mouseX, mouseY, delta);
-
-                  int x = (width - PANEL_WIDTH) / 2;
-                  int y = (height - PANEL_HEIGHT) / 2;
-
-                  ctx.fill(x, y, x + PANEL_WIDTH, y + PANEL_HEIGHT, 0xF0181B25);
-                  ctx.fill(x, y, x + PANEL_WIDTH, y + 3, 0xFF35BFFF);
-
-                  ctx.drawTextWithShadow(
-                      textRenderer,
-                      Text.literal("NOVA"),
-                      x + 16, y + 14, 0x35BFFF
-                  );
-
-                  ctx.drawTextWithShadow(
-                      textRenderer,
-                      Text.literal("UTILITY CLIENT  /  1.21.11"),
-                      x + 80, y + 14, 0xFFFFFFFF
-                  );
-
-                  ctx.fill(x + 12, y + 35, x + PANEL_WIDTH - 12,
-                           y + 36, 0xFF343B4A);
-
-                  drawModule(ctx, x, y, 55, "FPS Counter", NovaClient.fps);
-                  drawModule(ctx, x, y, 95, "Coordinates", NovaClient.coordinates);
-                  drawModule(ctx, x, y, 135, "Watermark", NovaClient.watermark);
-
-                  ctx.drawTextWithShadow(
-                      textRenderer,
-                      Text.literal("VISUAL MODULES"),
-                      x + 16, y + 43, 0xFF8C9BAD
-                  );
-
-                  ctx.drawTextWithShadow(
-                      textRenderer,
-                      Text.literal("RIGHT SHIFT  -  CLOSE MENU"),
-                      x + 16, y + 194, 0xFF8C9BAD
-                  );
-
-                  super.render(ctx, mouseX, mouseY, delta);
-              }
-
-              private void drawModule(DrawContext ctx, int x, int y,
-                                      int offset, String name, boolean enabled) {
-                  int top = y + offset;
-
-                  ctx.fill(x + 12, top, x + PANEL_WIDTH - 12,
-                           top + 32, 0xFF252B38);
-
-                  ctx.drawTextWithShadow(
-                      textRenderer,
-                      Text.literal(name),
-                      x + 22, top + 12, 0xFFFFFFFF
-                  );
-
-                  int color = enabled ? 0xFF35BFFF : 0xFF626A78;
-
-                  ctx.fill(x + PANEL_WIDTH - 61, top + 7,
-                           x + PANEL_WIDTH - 22, top + 25, color);
-
-                  ctx.drawCenteredTextWithShadow(
-                      textRenderer,
-                      Text.literal(enabled ? "ON" : "OFF"),
-                      x + PANEL_WIDTH - 41, top + 12, 0xFFFFFFFF
-                  );
-              }
-
-              @Override
-              public boolean mouseClicked(double mouseX, double mouseY,
-                                          int button) {
-                  if (button == 0) {
-                      int x = (width - PANEL_WIDTH) / 2;
-                      int y = (height - PANEL_HEIGHT) / 2;
-
-                      if (mouseX >= x + 12 && mouseX <= x + PANEL_WIDTH - 12) {
-                          if (mouseY >= y + 55 && mouseY <= y + 87) {
-                              NovaClient.fps = !NovaClient.fps;
-                              return true;
-                          }
-
-                          if (mouseY >= y + 95 && mouseY <= y + 127) {
-                              NovaClient.coordinates = !NovaClient.coordinates;
-                              return true;
-                          }
-
-                          if (mouseY >= y + 135 && mouseY <= y + 167) {
-                              NovaClient.watermark = !NovaClient.watermark;
-                              return true;
-                          }
-                      }
-                  }
-
-                  return super.mouseClicked(mouseX, mouseY, button);
-              }
-
-              @Override
-              public boolean shouldPause() {
-                  return false;
-              }
-          }
-          EOF
-
-      - name: Build mod
-        run: gradle build
-
-      - name: Upload Nova Utility JAR
-        uses: actions/upload-artifact@v4
-        with:
-          name: Nova-Utility-1.21.11
-          path: build/libs/*-remapped.jar
+    @Override
+    public boolean shouldPause() {
+        return false;
+    }
+}
