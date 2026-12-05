@@ -28,11 +28,10 @@ jobs:
         with:
           gradle-version: '9.2.1'
 
-      - name: Generate Nova Utility project
+      - name: Generate Nova Utility
         shell: bash
         run: |
-          mkdir -p src/main/java/com/nova/client
-          mkdir -p src/main/resources
+          mkdir -p src/main/java/com/nova/client src/main/resources
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -42,7 +41,6 @@ jobs:
                   mavenCentral()
               }
           }
-
           rootProject.name = 'nova-utility'
           EOF
 
@@ -52,7 +50,7 @@ jobs:
           }
 
           group = 'com.nova'
-          version = '1.2.0'
+          version = '1.3.0'
 
           base {
               archivesName = 'nova-utility'
@@ -82,7 +80,7 @@ jobs:
           }
 
           tasks.named('remapJar') {
-              archiveFileName = 'nova-utility-1.2.0.jar'
+              archiveFileName = 'nova-utility-1.3.0.jar'
           }
           EOF
 
@@ -90,14 +88,12 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "nova",
-            "version": "1.2.0",
+            "version": "1.3.0",
             "name": "Nova Utility",
-            "description": "A customizable client-side utility mod.",
+            "description": "Customizable client-side utility mod",
             "environment": "client",
             "entrypoints": {
-              "client": [
-                "com.nova.client.NovaClient"
-              ]
+              "client": ["com.nova.client.NovaClient"]
             },
             "depends": {
               "fabricloader": ">=0.18.1",
@@ -111,111 +107,104 @@ jobs:
           cat > src/main/java/com/nova/client/NovaClient.java <<'EOF'
           package com.nova.client;
 
+          import java.io.*;
+          import java.util.*;
           import net.fabricmc.api.ClientModInitializer;
           import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
           import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
           import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.gui.DrawContext;
+          import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.client.gui.widget.ButtonWidget;
           import net.minecraft.client.option.KeyBinding;
           import net.minecraft.client.util.InputUtil;
           import net.minecraft.text.Text;
           import org.lwjgl.glfw.GLFW;
 
           public class NovaClient implements ClientModInitializer {
-              public static KeyBinding openGui;
-              public static KeyBinding runMacro;
+              static final String PREFIX = "[Nova] ";
 
               @Override
               public void onInitializeClient() {
-                  openGui = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                      "key.nova.open_gui",
-                      InputUtil.Type.KEYSYM,
-                      GLFW.GLFW_KEY_RIGHT_SHIFT,
-                      KeyBinding.Category.MISC
-                  ));
-
-                  runMacro = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                      "key.nova.run_macro",
-                      InputUtil.Type.KEYSYM,
-                      GLFW.GLFW_KEY_F6,
-                      KeyBinding.Category.MISC
-                  ));
-
                   NovaConfig.load();
 
                   ClientTickEvents.END_CLIENT_TICK.register(client -> {
-                      while (openGui.wasPressed()) {
-                          if (client.currentScreen == null) {
-                              client.setScreen(new NovaScreen());
-                          }
-                      }
-
-                      while (runMacro.wasPressed()) {
-                          if (client.currentScreen == null) {
-                              NovaMacroManager.start();
-                          }
-                      }
-
+                      NovaInput.tick(client);
                       NovaModules.tick(client);
-                      NovaMacroManager.tick(client);
+                      NovaMacro.tick(client);
                   });
 
                   HudRenderCallback.EVENT.register((context, tickCounter) -> {
                       MinecraftClient client = MinecraftClient.getInstance();
 
-                      if (!NovaModules.hudEnabled || client.player == null) {
-                          return;
-                      }
+                      if (!NovaModules.hudEnabled || client.player == null) return;
 
                       int x = NovaModules.hudX;
                       int y = NovaModules.hudY;
 
-                      context.fill(x - 5, y - 5, x + 112, y + 31, 0xB0101018);
+                      context.fill(x - 5, y - 5, x + 120, y + 32, 0xB0101018);
                       context.drawTextWithShadow(
-                          client.textRenderer,
-                          Text.literal("NOVA UTILITY"),
-                          x, y, 0xFF70D7FF
+                          client.textRenderer, "NOVA UTILITY", x, y, 0xFF70D7FF
                       );
                       context.drawTextWithShadow(
                           client.textRenderer,
-                          Text.literal("Modules: " + NovaModules.enabledCount()),
+                          "Modules: " + NovaModules.enabledCount(),
                           x, y + 13, 0xFFFFFFFF
                       );
                   });
               }
           }
-          EOF
 
-          cat > src/main/java/com/nova/client/NovaModules.java <<'EOF'
-          package com.nova.client;
+          class NovaInput {
+              static boolean triggerWasDown;
+              static boolean guiWasDown;
 
-          import net.minecraft.client.MinecraftClient;
+              static void tick(MinecraftClient client) {
+                  if (client.getWindow() == null) return;
 
-          public final class NovaModules {
-              public static boolean brightEnabled = false;
-              public static boolean sprintEnabled = false;
-              public static boolean hudEnabled = true;
+                  long window = client.getWindow().getHandle();
 
-              public static int hudX = 8;
-              public static int hudY = 8;
+                  boolean guiDown =
+                      GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
 
-              private static double previousGamma = 1.0;
-              private static boolean gammaCaptured = false;
+                  if (guiDown && !guiWasDown && client.currentScreen == null) {
+                      client.setScreen(new NovaMainScreen());
+                  }
+                  guiWasDown = guiDown;
 
-              private NovaModules() {}
+                  boolean triggerDown =
+                      GLFW.glfwGetKey(window, NovaMacro.triggerKey) == GLFW.GLFW_PRESS;
 
-              public static void tick(MinecraftClient client) {
+                  if (triggerDown && !triggerWasDown && client.currentScreen == null) {
+                      if (NovaMacro.running) NovaMacro.stop();
+                      else NovaMacro.start();
+                  }
+                  triggerWasDown = triggerDown;
+              }
+          }
+
+          class NovaModules {
+              static boolean brightEnabled;
+              static boolean sprintEnabled;
+              static boolean hudEnabled = true;
+              static int hudX = 8;
+              static int hudY = 8;
+
+              static double oldGamma = 1.0;
+              static boolean gammaSaved;
+
+              static void tick(MinecraftClient client) {
                   if (client == null) return;
 
                   if (brightEnabled) {
-                      if (!gammaCaptured) {
-                          previousGamma = client.options.getGamma().getValue();
-                          gammaCaptured = true;
+                      if (!gammaSaved) {
+                          oldGamma = client.options.getGamma().getValue();
+                          gammaSaved = true;
                       }
                       client.options.getGamma().setValue(1.0);
-                  } else if (gammaCaptured) {
-                      client.options.getGamma().setValue(previousGamma);
-                      gammaCaptured = false;
+                  } else if (gammaSaved) {
+                      client.options.getGamma().setValue(oldGamma);
+                      gammaSaved = false;
                   }
 
                   if (client.player != null) {
@@ -227,34 +216,19 @@ jobs:
                   }
               }
 
-              public static int enabledCount() {
-                  int count = 0;
-                  if (brightEnabled) count++;
-                  if (sprintEnabled) count++;
-                  if (hudEnabled) count++;
-                  return count;
-              }
-
-              public static void save() {
-                  NovaConfig.save();
+              static int enabledCount() {
+                  return (brightEnabled ? 1 : 0)
+                      + (sprintEnabled ? 1 : 0)
+                      + (hudEnabled ? 1 : 0);
               }
           }
-          EOF
 
-          cat > src/main/java/com/nova/client/NovaConfig.java <<'EOF'
-          package com.nova.client;
-
-          import java.io.*;
-          import java.util.Properties;
-
-          public final class NovaConfig {
-              private static File file() {
+          class NovaConfig {
+              static File file() {
                   return new File("config/nova-utility.properties");
               }
 
-              private NovaConfig() {}
-
-              public static void load() {
+              static void load() {
                   File file = file();
                   if (!file.exists()) return;
 
@@ -263,32 +237,36 @@ jobs:
                   try (FileInputStream in = new FileInputStream(file)) {
                       p.load(in);
 
-                      NovaModules.brightEnabled =
-                          Boolean.parseBoolean(p.getProperty("bright", "false"));
-
-                      NovaModules.sprintEnabled =
-                          Boolean.parseBoolean(p.getProperty("sprint", "false"));
-
-                      NovaModules.hudEnabled =
-                          Boolean.parseBoolean(p.getProperty("hud", "true"));
+                      NovaModules.brightEnabled = Boolean.parseBoolean(
+                          p.getProperty("bright", "false")
+                      );
+                      NovaModules.sprintEnabled = Boolean.parseBoolean(
+                          p.getProperty("sprint", "false")
+                      );
+                      NovaModules.hudEnabled = Boolean.parseBoolean(
+                          p.getProperty("hud", "true")
+                      );
 
                       NovaModules.hudX = Integer.parseInt(p.getProperty("hudX", "8"));
                       NovaModules.hudY = Integer.parseInt(p.getProperty("hudY", "8"));
 
-                      NovaMacroManager.delayTicks =
-                          Math.max(1, Integer.parseInt(p.getProperty("macroDelay", "3")));
+                      NovaMacro.delayMs = Math.max(
+                          50, Integer.parseInt(p.getProperty("delayMs", "100"))
+                      );
 
-                      NovaMacroManager.deserialize(p.getProperty("macroSteps", ""));
+                      NovaMacro.triggerKey = Integer.parseInt(
+                          p.getProperty("triggerKey", "295")
+                      );
+
+                      NovaMacro.deserialize(p.getProperty("steps", ""));
                   } catch (Exception e) {
-                      System.err.println("[Nova] Could not load config: " + e.getMessage());
+                      System.err.println("[Nova] Config load failed: " + e);
                   }
               }
 
-              public static void save() {
+              static void save() {
                   File file = file();
-                  File parent = file.getParentFile();
-
-                  if (parent != null) parent.mkdirs();
+                  file.getParentFile().mkdirs();
 
                   Properties p = new Properties();
                   p.setProperty("bright", Boolean.toString(NovaModules.brightEnabled));
@@ -296,116 +274,107 @@ jobs:
                   p.setProperty("hud", Boolean.toString(NovaModules.hudEnabled));
                   p.setProperty("hudX", Integer.toString(NovaModules.hudX));
                   p.setProperty("hudY", Integer.toString(NovaModules.hudY));
-                  p.setProperty("macroDelay", Integer.toString(NovaMacroManager.delayTicks));
-                  p.setProperty("macroSteps", NovaMacroManager.serialize());
+                  p.setProperty("delayMs", Integer.toString(NovaMacro.delayMs));
+                  p.setProperty("triggerKey", Integer.toString(NovaMacro.triggerKey));
+                  p.setProperty("steps", NovaMacro.serialize());
 
                   try (FileOutputStream out = new FileOutputStream(file)) {
-                      p.store(out, "Nova Utility Configuration");
+                      p.store(out, "Nova Utility Settings");
                   } catch (Exception e) {
-                      System.err.println("[Nova] Could not save config: " + e.getMessage());
+                      System.err.println("[Nova] Config save failed: " + e);
                   }
               }
           }
-          EOF
 
-          cat > src/main/java/com/nova/client/NovaMacroManager.java <<'EOF'
-          package com.nova.client;
+          class NovaMacro {
+              static class Step {
+                  final boolean mouse;
+                  final int code;
+                  final String name;
 
-          import java.util.*;
-          import net.minecraft.client.MinecraftClient;
-          import net.minecraft.client.option.KeyBinding;
-          import net.minecraft.client.util.InputUtil;
-          import org.lwjgl.glfw.GLFW;
-
-          public final class NovaMacroManager {
-              public static final List<Step> steps = new ArrayList<>();
-              public static int delayTicks = 3;
-
-              private static int index = 0;
-              private static int wait = 0;
-              private static boolean running = false;
-              private static InputUtil.Key pressedKey = null;
-
-              public static class Step {
-                  public final boolean mouse;
-                  public final int code;
-                  public final String label;
-
-                  public Step(boolean mouse, int code, String label) {
+                  Step(boolean mouse, int code, String name) {
                       this.mouse = mouse;
                       this.code = code;
-                      this.label = label;
+                      this.name = name;
                   }
 
-                  public InputUtil.Key key() {
+                  InputUtil.Key key() {
                       return (mouse ? InputUtil.Type.MOUSE : InputUtil.Type.KEYSYM)
                           .createFromCode(code);
                   }
               }
 
-              private NovaMacroManager() {}
+              static final List<Step> steps = new ArrayList<>();
 
-              public static void addKey(int code, String label) {
-                  steps.add(new Step(false, code, label));
+              static int triggerKey = GLFW.GLFW_KEY_F6;
+              static int delayMs = 100;
+
+              static boolean running;
+              static int index;
+              static long nextAction;
+              static InputUtil.Key heldKey;
+
+              static void addKey(int code) {
+                  String name = GLFW.glfwGetKeyName(code, 0);
+                  if (name == null) name = "Key " + code;
+                  steps.add(new Step(false, code, name.toUpperCase()));
                   NovaConfig.save();
               }
 
-              public static void addRightClick() {
-                  steps.add(new Step(true, GLFW.GLFW_MOUSE_BUTTON_RIGHT, "Right Click"));
+              static void addMouse(int code) {
+                  String name = switch (code) {
+                      case GLFW.GLFW_MOUSE_BUTTON_LEFT -> "Left Click";
+                      case GLFW.GLFW_MOUSE_BUTTON_RIGHT -> "Right Click";
+                      case GLFW.GLFW_MOUSE_BUTTON_MIDDLE -> "Middle Click";
+                      default -> "Mouse " + code;
+                  };
+                  steps.add(new Step(true, code, name));
                   NovaConfig.save();
               }
 
-              public static void removeLast() {
+              static void removeLast() {
                   if (!steps.isEmpty()) steps.remove(steps.size() - 1);
                   NovaConfig.save();
               }
 
-              public static void clear() {
+              static void clear() {
                   stop();
                   steps.clear();
                   NovaConfig.save();
               }
 
-              public static void start() {
+              static void start() {
                   if (steps.isEmpty() || running) return;
                   index = 0;
-                  wait = 0;
                   running = true;
-                  pressedKey = null;
+                  nextAction = System.nanoTime();
               }
 
-              public static void stop() {
-                  if (pressedKey != null) {
-                      KeyBinding.setKeyPressed(pressedKey, false);
-                      pressedKey = null;
+              static void stop() {
+                  if (heldKey != null) {
+                      KeyBinding.setKeyPressed(heldKey, false);
+                      heldKey = null;
                   }
                   running = false;
                   index = 0;
-                  wait = 0;
               }
 
-              public static boolean isRunning() {
-                  return running;
-              }
-
-              public static void tick(MinecraftClient client) {
+              static void tick(MinecraftClient client) {
                   if (!running) return;
 
-                  if (client.currentScreen != null || client.player == null) {
+                  if (client.player == null || client.currentScreen != null) {
                       stop();
                       return;
                   }
 
-                  if (pressedKey != null) {
-                      KeyBinding.setKeyPressed(pressedKey, false);
-                      pressedKey = null;
-                      wait = delayTicks;
-                      index++;
-                      return;
-                  }
+                  long now = System.nanoTime();
+                  if (now < nextAction) return;
 
-                  if (wait > 0) {
-                      wait--;
+                  if (heldKey != null) {
+                      KeyBinding.setKeyPressed(heldKey, false);
+                      heldKey = null;
+                      index++;
+                      nextAction = now + delayMs * 1_000_000L;
                       return;
                   }
 
@@ -415,90 +384,76 @@ jobs:
                   }
 
                   Step step = steps.get(index);
-                  pressedKey = step.key();
+                  heldKey = step.key();
 
-                  KeyBinding.setKeyPressed(pressedKey, true);
-                  KeyBinding.onKeyPressed(pressedKey);
+                  KeyBinding.setKeyPressed(heldKey, true);
+                  KeyBinding.onKeyPressed(heldKey);
+
+                  nextAction = now + Math.max(50, delayMs) * 1_000_000L;
               }
 
-              public static String serialize() {
-                  StringJoiner joiner = new StringJoiner(";");
+              static String serialize() {
+                  StringJoiner result = new StringJoiner(";");
                   for (Step step : steps) {
-                      joiner.add((step.mouse ? "M" : "K") + ":" + step.code + ":" + step.label);
+                      result.add((step.mouse ? "M" : "K") + ":" + step.code);
                   }
-                  return joiner.toString();
+                  return result.toString();
               }
 
-              public static void deserialize(String data) {
+              static void deserialize(String data) {
                   steps.clear();
                   if (data == null || data.isBlank()) return;
 
                   for (String part : data.split(";")) {
-                      String[] fields = part.split(":", 3);
-                      if (fields.length != 3) continue;
-
                       try {
+                          String[] fields = part.split(":");
                           boolean mouse = fields[0].equals("M");
                           int code = Integer.parseInt(fields[1]);
-                          steps.add(new Step(mouse, code, fields[2]));
-                      } catch (NumberFormatException ignored) {
+                          steps.add(new Step(mouse, code, mouse ? "Mouse " + code : "Key " + code));
+                      } catch (Exception ignored) {
                       }
                   }
               }
           }
-          EOF
 
-          cat > src/main/java/com/nova/client/NovaScreen.java <<'EOF'
-          package com.nova.client;
-
-          import net.minecraft.client.gui.DrawContext;
-          import net.minecraft.client.gui.screen.Screen;
-          import net.minecraft.client.gui.widget.ButtonWidget;
-          import net.minecraft.text.Text;
-
-          public class NovaScreen extends Screen {
-              public NovaScreen() {
+          class NovaMainScreen extends Screen {
+              NovaMainScreen() {
                   super(Text.literal("Nova Utility"));
               }
 
               @Override
               protected void init() {
-                  int center = width / 2;
+                  int c = width / 2;
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Modules"),
-                      b -> client.setScreen(new NovaModulesScreen(this))
-                  ).dimensions(center - 100, 75, 200, 24).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Modules"),
+                      b -> client.setScreen(new NovaModulesScreen(this)))
+                      .dimensions(c - 100, 75, 200, 24).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Macro Creator"),
-                      b -> client.setScreen(new NovaMacroScreen(this))
-                  ).dimensions(center - 100, 105, 200, 24).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Macro Creator"),
+                      b -> client.setScreen(new NovaMacroScreen(this)))
+                      .dimensions(c - 100, 105, 200, 24).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("HUD Settings"),
-                      b -> client.setScreen(new NovaHudScreen(this))
-                  ).dimensions(center - 100, 135, 200, 24).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("HUD Settings"),
+                      b -> client.setScreen(new NovaHudScreen(this)))
+                      .dimensions(c - 100, 135, 200, 24).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Save Configuration"),
-                      b -> NovaConfig.save()
-                  ).dimensions(center - 100, 165, 200, 24).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Save Settings"),
+                      b -> NovaConfig.save())
+                      .dimensions(c - 100, 165, 200, 24).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Close"),
-                      b -> close()
-                  ).dimensions(center - 100, 205, 200, 24).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Close"),
+                      b -> close())
+                      .dimensions(c - 100, 205, 200, 24).build());
               }
 
               @Override
-              public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+              public void render(DrawContext context, int mx, int my, float delta) {
                   context.fill(0, 0, width, height, 0xE0101018);
                   context.fill(width / 2 - 115, 25, width / 2 + 115, 55, 0xFF202C3A);
                   context.drawCenteredTextWithShadow(
                       textRenderer, "NOVA UTILITY", width / 2, 35, 0xFF70D7FF
                   );
-                  super.render(context, mouseX, mouseY, delta);
+                  super.render(context, mx, my, delta);
               }
 
               @Override
@@ -506,63 +461,47 @@ jobs:
                   return false;
               }
           }
-          EOF
 
-          cat > src/main/java/com/nova/client/NovaModulesScreen.java <<'EOF'
-          package com.nova.client;
+          class NovaModulesScreen extends Screen {
+              final Screen parent;
 
-          import net.minecraft.client.gui.DrawContext;
-          import net.minecraft.client.gui.screen.Screen;
-          import net.minecraft.client.gui.widget.ButtonWidget;
-          import net.minecraft.text.Text;
-
-          public class NovaModulesScreen extends Screen {
-              private final Screen parent;
-
-              public NovaModulesScreen(Screen parent) {
-                  super(Text.literal("Nova Modules"));
+              NovaModulesScreen(Screen parent) {
+                  super(Text.literal("Modules"));
                   this.parent = parent;
               }
 
               @Override
               protected void init() {
-                  int center = width / 2;
+                  int c = width / 2;
 
                   addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Brightness: " + state(NovaModules.brightEnabled)),
+                      Text.literal("Fullbright: " + (NovaModules.brightEnabled ? "ON" : "OFF")),
                       b -> {
                           NovaModules.brightEnabled = !NovaModules.brightEnabled;
-                          NovaModules.save();
+                          NovaConfig.save();
                           client.setScreen(new NovaModulesScreen(parent));
-                      }
-                  ).dimensions(center - 105, 70, 210, 25).build());
+                      }).dimensions(c - 105, 70, 210, 25).build());
 
                   addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Sprint Assist: " + state(NovaModules.sprintEnabled)),
+                      Text.literal("Sprint Assist: " + (NovaModules.sprintEnabled ? "ON" : "OFF")),
                       b -> {
                           NovaModules.sprintEnabled = !NovaModules.sprintEnabled;
-                          NovaModules.save();
+                          NovaConfig.save();
                           client.setScreen(new NovaModulesScreen(parent));
-                      }
-                  ).dimensions(center - 105, 105, 210, 25).build());
+                      }).dimensions(c - 105, 105, 210, 25).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Back"),
-                      b -> client.setScreen(parent)
-                  ).dimensions(center - 105, 165, 210, 24).build());
-              }
-
-              private static String state(boolean enabled) {
-                  return enabled ? "ON" : "OFF";
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Back"),
+                      b -> client.setScreen(parent))
+                      .dimensions(c - 105, 165, 210, 24).build());
               }
 
               @Override
-              public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+              public void render(DrawContext context, int mx, int my, float delta) {
                   context.fill(0, 0, width, height, 0xE0101018);
                   context.drawCenteredTextWithShadow(
                       textRenderer, "MODULE MANAGER", width / 2, 35, 0xFF70D7FF
                   );
-                  super.render(context, mouseX, mouseY, delta);
+                  super.render(context, mx, my, delta);
               }
 
               @Override
@@ -570,142 +509,167 @@ jobs:
                   return false;
               }
           }
-          EOF
 
-          cat > src/main/java/com/nova/client/NovaMacroScreen.java <<'EOF'
-          package com.nova.client;
+          class NovaMacroScreen extends Screen {
+              final Screen parent;
+              static boolean captureKey;
+              static boolean captureMouse;
+              static boolean captureTrigger;
+              static boolean wasCaptured;
 
-          import net.minecraft.client.gui.DrawContext;
-          import net.minecraft.client.gui.screen.Screen;
-          import net.minecraft.client.gui.widget.ButtonWidget;
-          import net.minecraft.text.Text;
-          import org.lwjgl.glfw.GLFW;
-
-          public class NovaMacroScreen extends Screen {
-              private final Screen parent;
-
-              public NovaMacroScreen(Screen parent) {
-                  super(Text.literal("Nova Macro Creator"));
+              NovaMacroScreen(Screen parent) {
+                  super(Text.literal("Macro Creator"));
                   this.parent = parent;
               }
 
               @Override
               protected void init() {
-                  int center = width / 2;
+                  int c = width / 2;
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Add Key 1"),
-                      b -> add(GLFW.GLFW_KEY_1, "1")
-                  ).dimensions(center - 105, 65, 100, 22).build());
-
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Add Key 2"),
-                      b -> add(GLFW.GLFW_KEY_2, "2")
-                  ).dimensions(center + 5, 65, 100, 22).build());
-
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Add Key C"),
-                      b -> add(GLFW.GLFW_KEY_C, "C")
-                  ).dimensions(center - 105, 92, 100, 22).build());
-
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Add Right Click"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Capture Keyboard Key"),
                       b -> {
-                          NovaMacroManager.addRightClick();
+                          captureKey = true;
+                          captureMouse = false;
+                          captureTrigger = false;
+                          wasCaptured = false;
+                      }).dimensions(c - 105, 55, 210, 22).build());
+
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Capture Mouse Button"),
+                      b -> {
+                          captureMouse = true;
+                          captureKey = false;
+                          captureTrigger = false;
+                          wasCaptured = false;
+                      }).dimensions(c - 105, 81, 210, 22).build());
+
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Set Execution Key"),
+                      b -> {
+                          captureTrigger = true;
+                          captureKey = false;
+                          captureMouse = false;
+                          wasCaptured = false;
+                      }).dimensions(c - 105, 107, 210, 22).build());
+
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Remove Last Step"),
+                      b -> {
+                          NovaMacro.removeLast();
                           refresh();
-                      }
-                  ).dimensions(center + 5, 92, 100, 22).build());
+                      }).dimensions(c - 105, 133, 100, 22).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Remove Last"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Clear All"),
                       b -> {
-                          NovaMacroManager.removeLast();
+                          NovaMacro.clear();
                           refresh();
-                      }
-                  ).dimensions(center - 105, 119, 100, 22).build());
+                      }).dimensions(c + 5, 133, 100, 22).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Clear All"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Delay - 50 ms"),
                       b -> {
-                          NovaMacroManager.clear();
-                          refresh();
-                      }
-                  ).dimensions(center + 5, 119, 100, 22).build());
-
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Delay -"),
-                      b -> {
-                          NovaMacroManager.delayTicks = Math.max(1, NovaMacroManager.delayTicks - 1);
+                          NovaMacro.delayMs = Math.max(50, NovaMacro.delayMs - 50);
                           NovaConfig.save();
                           refresh();
-                      }
-                  ).dimensions(center - 105, 146, 65, 22).build());
+                      }).dimensions(c - 105, 159, 100, 22).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Delay +"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Delay + 50 ms"),
                       b -> {
-                          NovaMacroManager.delayTicks = Math.min(40, NovaMacroManager.delayTicks + 1);
+                          NovaMacro.delayMs = Math.min(5000, NovaMacro.delayMs + 50);
                           NovaConfig.save();
                           refresh();
-                      }
-                  ).dimensions(center - 35, 146, 65, 22).build());
+                      }).dimensions(c + 5, 159, 100, 22).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Play (F6)"),
-                      b -> NovaMacroManager.start()
-                  ).dimensions(center + 35, 146, 70, 22).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Play"),
+                      b -> NovaMacro.start())
+                      .dimensions(c - 105, 185, 65, 22).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Stop"),
-                      b -> NovaMacroManager.stop()
-                  ).dimensions(center - 105, 174, 100, 22).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Stop"),
+                      b -> NovaMacro.stop())
+                      .dimensions(c - 35, 185, 65, 22).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Back"),
-                      b -> client.setScreen(parent)
-                  ).dimensions(center + 5, 174, 100, 22).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Back"),
+                      b -> {
+                          captureKey = false;
+                          captureMouse = false;
+                          captureTrigger = false;
+                          client.setScreen(parent);
+                      }).dimensions(c + 35, 185, 70, 22).build());
               }
 
-              private void add(int code, String label) {
-                  NovaMacroManager.addKey(code, label);
-                  refresh();
-              }
-
-              private void refresh() {
+              void refresh() {
                   NovaConfig.save();
                   client.setScreen(new NovaMacroScreen(parent));
               }
 
+              void captureInput() {
+                  if (!captureKey && !captureMouse && !captureTrigger) return;
+
+                  long window = client.getWindow().getHandle();
+
+                  if (captureMouse) {
+                      for (int button = 0; button <= GLFW.GLFW_MOUSE_BUTTON_LAST; button++) {
+                          if (GLFW.glfwGetMouseButton(window, button) == GLFW.GLFW_PRESS) {
+                              captureMouse = false;
+                              NovaMacro.addMouse(button);
+                              return;
+                          }
+                      }
+                  }
+
+                  if (captureKey || captureTrigger) {
+                      for (int key = GLFW.GLFW_KEY_SPACE; key <= GLFW.GLFW_KEY_LAST; key++) {
+                          if (GLFW.glfwGetKey(window, key) == GLFW.GLFW_PRESS) {
+                              if (captureTrigger) {
+                                  NovaMacro.triggerKey = key;
+                                  captureTrigger = false;
+                                  NovaConfig.save();
+                              } else {
+                                  captureKey = false;
+                                  NovaMacro.addKey(key);
+                              }
+                              return;
+                          }
+                      }
+                  }
+              }
+
               @Override
-              public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+              public void render(DrawContext context, int mx, int my, float delta) {
+                  captureInput();
+
                   context.fill(0, 0, width, height, 0xE0101018);
                   context.drawCenteredTextWithShadow(
-                      textRenderer, "MACRO CREATOR", width / 2, 20, 0xFF70D7FF
+                      textRenderer, "MACRO CREATOR", width / 2, 15, 0xFF70D7FF
                   );
 
                   context.drawCenteredTextWithShadow(
                       textRenderer,
-                      "Steps: " + NovaMacroManager.steps.size()
-                          + " | Delay: " + NovaMacroManager.delayTicks + " ticks",
-                      width / 2, 42, 0xFFFFFFFF
+                      "Execution key: " + NovaMacro.triggerKey,
+                      width / 2, 34, 0xFFFFFFFF
                   );
 
-                  int shown = Math.min(5, NovaMacroManager.steps.size());
+                  context.drawCenteredTextWithShadow(
+                      textRenderer,
+                      "Delay: " + NovaMacro.delayMs + " ms",
+                      width / 2, 46, 0xFFFFFFFF
+                  );
+
+                  String status = captureKey ? "PRESS A KEY TO ADD"
+                      : captureMouse ? "CLICK A MOUSE BUTTON"
+                      : captureTrigger ? "PRESS YOUR EXECUTION KEY"
+                      : NovaMacro.running ? "PLAYING" : "READY";
+
+                  context.drawCenteredTextWithShadow(
+                      textRenderer, status, width / 2, 218, 0xFF70D7FF
+                  );
+
+                  int shown = Math.min(5, NovaMacro.steps.size());
                   for (int i = 0; i < shown; i++) {
                       context.drawTextWithShadow(
                           textRenderer,
-                          (i + 1) + ". " + NovaMacroManager.steps.get(i).label,
-                          width / 2 - 95, 205 + i * 12, 0xFFCCCCCC
+                          (i + 1) + ". " + NovaMacro.steps.get(i).name,
+                          width / 2 - 90, 235 + i * 12, 0xFFFFFFFF
                       );
                   }
 
-                  context.drawCenteredTextWithShadow(
-                      textRenderer,
-                      NovaMacroManager.isRunning() ? "PLAYING" : "READY",
-                      width / 2, height - 15, 0xFF70D7FF
-                  );
-
-                  super.render(context, mouseX, mouseY, delta);
+                  super.render(context, mx, my, delta);
               }
 
               @Override
@@ -713,91 +677,69 @@ jobs:
                   return false;
               }
           }
-          EOF
 
-          cat > src/main/java/com/nova/client/NovaHudScreen.java <<'EOF'
-          package com.nova.client;
+          class NovaHudScreen extends Screen {
+              final Screen parent;
 
-          import net.minecraft.client.gui.DrawContext;
-          import net.minecraft.client.gui.screen.Screen;
-          import net.minecraft.client.gui.widget.ButtonWidget;
-          import net.minecraft.text.Text;
-
-          public class NovaHudScreen extends Screen {
-              private final Screen parent;
-
-              public NovaHudScreen(Screen parent) {
-                  super(Text.literal("Nova HUD Settings"));
+              NovaHudScreen(Screen parent) {
+                  super(Text.literal("HUD Settings"));
                   this.parent = parent;
               }
 
               @Override
               protected void init() {
-                  int center = width / 2;
+                  int c = width / 2;
 
                   addDrawableChild(ButtonWidget.builder(
                       Text.literal("HUD: " + (NovaModules.hudEnabled ? "ON" : "OFF")),
                       b -> {
                           NovaModules.hudEnabled = !NovaModules.hudEnabled;
                           refresh();
-                      }
-                  ).dimensions(center - 100, 65, 200, 23).build());
+                      }).dimensions(c - 100, 65, 200, 23).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Move Left"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Move Left"),
                       b -> {
                           NovaModules.hudX = Math.max(0, NovaModules.hudX - 5);
                           refresh();
-                      }
-                  ).dimensions(center - 100, 95, 95, 23).build());
+                      }).dimensions(c - 100, 95, 95, 23).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Move Right"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Move Right"),
                       b -> {
                           NovaModules.hudX += 5;
                           refresh();
-                      }
-                  ).dimensions(center + 5, 95, 95, 23).build());
+                      }).dimensions(c + 5, 95, 95, 23).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Move Up"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Move Up"),
                       b -> {
                           NovaModules.hudY = Math.max(0, NovaModules.hudY - 5);
                           refresh();
-                      }
-                  ).dimensions(center - 100, 125, 95, 23).build());
+                      }).dimensions(c - 100, 125, 95, 23).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Move Down"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Move Down"),
                       b -> {
                           NovaModules.hudY += 5;
                           refresh();
-                      }
-                  ).dimensions(center + 5, 125, 95, 23).build());
+                      }).dimensions(c + 5, 125, 95, 23).build());
 
-                  addDrawableChild(ButtonWidget.builder(
-                      Text.literal("Back"),
-                      b -> client.setScreen(parent)
-                  ).dimensions(center - 100, 165, 200, 23).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Back"),
+                      b -> client.setScreen(parent))
+                      .dimensions(c - 100, 165, 200, 23).build());
               }
 
-              private void refresh() {
+              void refresh() {
                   NovaConfig.save();
                   client.setScreen(new NovaHudScreen(parent));
               }
 
               @Override
-              public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+              public void render(DrawContext context, int mx, int my, float delta) {
                   context.fill(0, 0, width, height, 0xE0101018);
                   context.drawCenteredTextWithShadow(
-                      textRenderer, "HUD EDITOR", width / 2, 30, 0xFF70D7FF
-                  );
-                  context.drawCenteredTextWithShadow(
                       textRenderer,
-                      "Position: " + NovaModules.hudX + ", " + NovaModules.hudY,
-                      width / 2, 48, 0xFFFFFFFF
+                      "HUD POSITION: " + NovaModules.hudX + ", " + NovaModules.hudY,
+                      width / 2, 35, 0xFF70D7FF
                   );
-                  super.render(context, mouseX, mouseY, delta);
+                  super.render(context, mx, my, delta);
               }
 
               @Override
@@ -810,19 +752,19 @@ jobs:
       - name: Build mod
         run: gradle --no-daemon clean build
 
-      - name: Upload JAR artifact
+      - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: nova-utility-1.2.0
-          path: build/libs/nova-utility-1.2.0.jar
+          name: nova-utility-1.3.0
+          path: build/libs/nova-utility-1.3.0.jar
           if-no-files-found: error
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: nova-1.2.${{ github.run_number }}
-          name: Nova Utility 1.2.${{ github.run_number }}
-          files: build/libs/nova-utility-1.2.0.jar
+          tag_name: nova-1.3.${{ github.run_number }}
+          name: Nova Utility 1.3.${{ github.run_number }}
+          files: build/libs/nova-utility-1.3.0.jar
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
