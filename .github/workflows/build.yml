@@ -1,0 +1,67 @@
+name: Build mod
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Get template and add my code
+        run: |
+          git clone --depth 1 -b 1.21.11 https://github.com/FabricMC/fabric-example-mod.git mod
+          cd mod
+          rm -rf .git .github
+          mv src/main/resources/assets/modid src/main/resources/assets/starterkit
+          mv src/main/resources/modid.mixins.json src/main/resources/starterkit.mixins.json
+          mv src/client/resources/modid.client.mixins.json src/client/resources/starterkit.client.mixins.json
+          rm src/main/java/com/example/ExampleMod.java
+          sed -i 's/modid/starterkit/g' build.gradle settings.gradle src/main/resources/fabric.mod.json
+          sed -i 's/com.example.ExampleMod"/com.example.StarterKitMod"/' src/main/resources/fabric.mod.json
+          sed -i 's/"name": "Example Mod"/"name": "Starter Kit"/' src/main/resources/fabric.mod.json
+          cat > src/main/java/com/example/StarterKitMod.java <<'EOF'
+          package com.example;
+
+          import com.mojang.brigadier.Command;
+          import net.fabricmc.api.ModInitializer;
+          import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+          import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+          import net.minecraft.commands.Commands;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.server.level.ServerPlayer;
+
+          public class StarterKitMod implements ModInitializer {
+              @Override
+              public void onInitialize() {
+                  CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+                      dispatcher.register(Commands.literal("heal").executes(context -> {
+                          ServerPlayer player = context.getSource().getPlayerOrException();
+                          player.setHealth(player.getMaxHealth());
+                          player.getFoodData().setFoodLevel(20);
+                          player.getFoodData().setSaturation(20.0F);
+                          context.getSource().sendSuccess(() -> Component.literal("You feel much better!"), false);
+                          return Command.SINGLE_SUCCESS;
+                      }))
+                  );
+                  ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                      handler.getPlayer().sendSystemMessage(Component.literal("Welcome! Type /heal if you need it."))
+                  );
+              }
+          }
+          EOF
+      - name: Build
+        working-directory: mod
+        run: |
+          chmod +x gradlew
+          ./gradlew build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: starterkit-jar
+          path: mod/build/libs/starterkit-1.0.0.jar
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" mod/build/libs/starterkit-1.0.0.jar --repo "${{ github.repository }}" --title "Starter Kit" --notes "Fabric 1.21.11"
