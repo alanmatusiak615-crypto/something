@@ -50,7 +50,7 @@ jobs:
           }
 
           group = 'com.nova'
-          version = '1.5.0'
+          version = '1.6.0'
 
           base {
               archivesName = 'nova-utility'
@@ -80,7 +80,7 @@ jobs:
           }
 
           tasks.named('remapJar') {
-              archiveFileName = 'nova-utility-1.5.0.jar'
+              archiveFileName = 'nova-utility-1.6.0.jar'
           }
           EOF
 
@@ -88,9 +88,9 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "nova",
-            "version": "1.5.0",
+            "version": "1.6.0",
             "name": "Nova Utility",
-            "description": "Customizable client-side utility mod with multiple macros",
+            "description": "Client-side utility mod with simultaneous macro playback",
             "environment": "client",
             "entrypoints": {
               "client": ["com.nova.client.NovaClient"]
@@ -148,7 +148,7 @@ jobs:
                       );
                       context.drawTextWithShadow(
                           client.textRenderer,
-                          "Modules: " + NovaModules.enabledCount(),
+                          "Running macros: " + NovaMacro.runningCount(),
                           x, y + 13, 0xFFFFFFFF
                       );
                   });
@@ -156,8 +156,8 @@ jobs:
           }
 
           class NovaInput {
-              static boolean triggerWasDown;
               static boolean guiWasDown;
+              static final Set<Integer> previousKeys = new HashSet<>();
 
               static void tick(MinecraftClient client) {
                   if (client.getWindow() == null) return;
@@ -172,15 +172,20 @@ jobs:
                   }
                   guiWasDown = guiDown;
 
-                  NovaMacro.Profile profile = NovaMacro.active();
-                  boolean triggerDown =
-                      GLFW.glfwGetKey(window, profile.triggerKey) == GLFW.GLFW_PRESS;
+                  for (NovaMacro.Profile profile : NovaMacro.profiles) {
+                      int key = profile.triggerKey;
+                      if (key <= 0) continue;
 
-                  if (triggerDown && !triggerWasDown && client.currentScreen == null) {
-                      if (NovaMacro.running) NovaMacro.stop();
-                      else NovaMacro.start();
+                      boolean down = GLFW.glfwGetKey(window, key) == GLFW.GLFW_PRESS;
+                      boolean wasDown = previousKeys.contains(key);
+
+                      if (down && !wasDown && client.currentScreen == null) {
+                          NovaMacro.toggle(profile);
+                      }
+
+                      if (down) previousKeys.add(key);
+                      else previousKeys.remove(key);
                   }
-                  triggerWasDown = triggerDown;
               }
           }
 
@@ -195,8 +200,6 @@ jobs:
               static boolean gammaSaved;
 
               static void tick(MinecraftClient client) {
-                  if (client == null) return;
-
                   if (brightEnabled) {
                       if (!gammaSaved) {
                           oldGamma = client.options.getGamma().getValue();
@@ -248,29 +251,32 @@ jobs:
                   int triggerKey = GLFW.GLFW_KEY_F6;
                   int delayMs = 100;
 
+                  boolean running;
+                  int index;
+                  long nextAction;
+                  InputUtil.Key heldKey;
+
                   Profile(String name) {
                       this.name = name;
                   }
               }
 
               static final List<Profile> profiles = new ArrayList<>();
-              static int selected = 0;
-
-              static boolean running;
-              static int index;
-              static long nextAction;
-              static InputUtil.Key heldKey;
+              static int selected;
 
               static Profile active() {
-                  if (profiles.isEmpty()) {
-                      profiles.add(new Profile("Macro 1"));
-                  }
+                  if (profiles.isEmpty()) profiles.add(new Profile("Macro 1"));
                   selected = Math.max(0, Math.min(selected, profiles.size() - 1));
                   return profiles.get(selected);
               }
 
+              static int runningCount() {
+                  int count = 0;
+                  for (Profile p : profiles) if (p.running) count++;
+                  return count;
+              }
+
               static void create() {
-                  stop();
                   String name = "Macro " + (profiles.size() + 1);
                   profiles.add(new Profile(name));
                   selected = profiles.size() - 1;
@@ -278,24 +284,22 @@ jobs:
               }
 
               static void delete() {
-                  stop();
+                  Profile p = active();
+                  stop(p);
 
                   if (profiles.size() <= 1) {
-                      Profile p = active();
                       p.steps.clear();
                       p.name = "Macro 1";
                       p.triggerKey = GLFW.GLFW_KEY_F6;
                       p.delayMs = 100;
                   } else {
-                      profiles.remove(selected);
+                      profiles.remove(p);
                       selected = Math.min(selected, profiles.size() - 1);
                   }
-
                   NovaConfig.save();
               }
 
               static void select(int direction) {
-                  stop();
                   selected = (selected + direction + profiles.size()) % profiles.size();
               }
 
@@ -314,9 +318,9 @@ jobs:
 
               static void addMouse(int code) {
                   String name = switch (code) {
-                      case GLFW.GLFW_MOUSE_BUTTON_LEFT -> "Left Click";
-                      case GLFW.GLFW_MOUSE_BUTTON_RIGHT -> "Right Click";
-                      case GLFW.GLFW_MOUSE_BUTTON_MIDDLE -> "Middle Click";
+                      case 0 -> "Left Click";
+                      case 1 -> "Right Click";
+                      case 2 -> "Middle Click";
                       default -> "Mouse " + code;
                   };
                   active().steps.add(new Step(true, code, name));
@@ -330,59 +334,68 @@ jobs:
               }
 
               static void clear() {
-                  stop();
-                  active().steps.clear();
+                  Profile p = active();
+                  stop(p);
+                  p.steps.clear();
                   NovaConfig.save();
               }
 
-              static void start() {
-                  if (active().steps.isEmpty() || running) return;
-                  index = 0;
-                  running = true;
-                  nextAction = System.nanoTime();
+              static void toggle(Profile p) {
+                  if (p.running) stop(p);
+                  else start(p);
               }
 
-              static void stop() {
-                  if (heldKey != null) {
-                      KeyBinding.setKeyPressed(heldKey, false);
-                      heldKey = null;
+              static void start(Profile p) {
+                  if (p.steps.isEmpty() || p.running) return;
+                  p.index = 0;
+                  p.running = true;
+                  p.nextAction = System.nanoTime();
+              }
+
+              static void stop(Profile p) {
+                  if (p.heldKey != null) {
+                      KeyBinding.setKeyPressed(p.heldKey, false);
+                      p.heldKey = null;
                   }
-                  running = false;
-                  index = 0;
+                  p.running = false;
+                  p.index = 0;
+              }
+
+              static void stopAll() {
+                  for (Profile p : profiles) stop(p);
               }
 
               static void tick(MinecraftClient client) {
-                  if (!running) return;
-
                   if (client.player == null || client.currentScreen != null) {
-                      stop();
+                      stopAll();
                       return;
                   }
 
-                  Profile profile = active();
                   long now = System.nanoTime();
 
-                  if (now < nextAction) return;
+                  for (Profile p : profiles) {
+                      if (!p.running || now < p.nextAction) continue;
 
-                  if (heldKey != null) {
-                      KeyBinding.setKeyPressed(heldKey, false);
-                      heldKey = null;
-                      index++;
-                      nextAction = now;
+                      if (p.heldKey != null) {
+                          KeyBinding.setKeyPressed(p.heldKey, false);
+                          p.heldKey = null;
+                          p.index++;
+                          p.nextAction = now;
+                      }
+
+                      if (p.index >= p.steps.size()) {
+                          stop(p);
+                          continue;
+                      }
+
+                      Step step = p.steps.get(p.index);
+                      p.heldKey = step.key();
+
+                      KeyBinding.setKeyPressed(p.heldKey, true);
+                      KeyBinding.onKeyPressed(p.heldKey);
+
+                      p.nextAction = now + Math.max(1, p.delayMs) * 1_000_000L;
                   }
-
-                  if (index >= profile.steps.size()) {
-                      stop();
-                      return;
-                  }
-
-                  Step step = profile.steps.get(index);
-                  heldKey = step.key();
-
-                  KeyBinding.setKeyPressed(heldKey, true);
-                  KeyBinding.onKeyPressed(heldKey);
-
-                  nextAction = now + Math.max(1, profile.delayMs) * 1_000_000L;
               }
           }
 
@@ -393,71 +406,61 @@ jobs:
 
               static void load() {
                   File file = file();
-                  Properties p = new Properties();
+                  Properties props = new Properties();
 
                   if (file.exists()) {
                       try (FileInputStream in = new FileInputStream(file)) {
-                          p.load(in);
+                          props.load(in);
 
                           NovaModules.brightEnabled = Boolean.parseBoolean(
-                              p.getProperty("bright", "false")
+                              props.getProperty("bright", "false")
                           );
                           NovaModules.sprintEnabled = Boolean.parseBoolean(
-                              p.getProperty("sprint", "false")
+                              props.getProperty("sprint", "false")
                           );
                           NovaModules.hudEnabled = Boolean.parseBoolean(
-                              p.getProperty("hud", "true")
+                              props.getProperty("hud", "true")
                           );
+                          NovaModules.hudX = Integer.parseInt(props.getProperty("hudX", "8"));
+                          NovaModules.hudY = Integer.parseInt(props.getProperty("hudY", "8"));
 
-                          NovaModules.hudX = Integer.parseInt(p.getProperty("hudX", "8"));
-                          NovaModules.hudY = Integer.parseInt(p.getProperty("hudY", "8"));
-
-                          int count = Integer.parseInt(p.getProperty("macro.count", "0"));
+                          int count = Integer.parseInt(props.getProperty("macro.count", "0"));
 
                           for (int i = 0; i < count; i++) {
                               String prefix = "macro." + i + ".";
-                              NovaMacro.Profile profile = new NovaMacro.Profile(
-                                  p.getProperty(prefix + "name", "Macro " + (i + 1))
+                              NovaMacro.Profile p = new NovaMacro.Profile(
+                                  props.getProperty(prefix + "name", "Macro " + (i + 1))
                               );
 
-                              profile.triggerKey = Integer.parseInt(
-                                  p.getProperty(prefix + "trigger", "295")
+                              p.triggerKey = Integer.parseInt(
+                                  props.getProperty(prefix + "trigger", "295")
                               );
-                              profile.delayMs = Math.max(1, Integer.parseInt(
-                                  p.getProperty(prefix + "delay", "100")
+                              p.delayMs = Math.max(1, Integer.parseInt(
+                                  props.getProperty(prefix + "delay", "100")
                               ));
 
-                              String steps = p.getProperty(prefix + "steps", "");
+                              String steps = props.getProperty(prefix + "steps", "");
                               if (!steps.isBlank()) {
                                   for (String part : steps.split(";")) {
                                       try {
                                           String[] fields = part.split(":");
                                           boolean mouse = fields[0].equals("M");
                                           int code = Integer.parseInt(fields[1]);
-                                          String stepName = mouse
-                                              ? switch (code) {
-                                                  case 0 -> "Left Click";
-                                                  case 1 -> "Right Click";
-                                                  case 2 -> "Middle Click";
-                                                  default -> "Mouse " + code;
-                                              }
-                                              : "Key " + code;
-
-                                          profile.steps.add(
-                                              new NovaMacro.Step(mouse, code, stepName)
-                                          );
+                                          p.steps.add(new NovaMacro.Step(
+                                              mouse, code,
+                                              mouse ? "Mouse " + code : "Key " + code
+                                          ));
                                       } catch (Exception ignored) {
                                       }
                                   }
                               }
 
-                              NovaMacro.profiles.add(profile);
+                              NovaMacro.profiles.add(p);
                           }
 
                           NovaMacro.selected = Integer.parseInt(
-                              p.getProperty("macro.selected", "0")
+                              props.getProperty("macro.selected", "0")
                           );
-
                       } catch (Exception e) {
                           System.err.println("[Nova] Config load failed: " + e);
                       }
@@ -466,7 +469,6 @@ jobs:
                   if (NovaMacro.profiles.isEmpty()) {
                       NovaMacro.profiles.add(new NovaMacro.Profile("Macro 1"));
                   }
-
                   NovaMacro.active();
               }
 
@@ -475,13 +477,11 @@ jobs:
                   file.getParentFile().mkdirs();
 
                   Properties p = new Properties();
-
                   p.setProperty("bright", Boolean.toString(NovaModules.brightEnabled));
                   p.setProperty("sprint", Boolean.toString(NovaModules.sprintEnabled));
                   p.setProperty("hud", Boolean.toString(NovaModules.hudEnabled));
                   p.setProperty("hudX", Integer.toString(NovaModules.hudX));
                   p.setProperty("hudY", Integer.toString(NovaModules.hudY));
-
                   p.setProperty("macro.count", Integer.toString(NovaMacro.profiles.size()));
                   p.setProperty("macro.selected", Integer.toString(NovaMacro.selected));
 
@@ -621,7 +621,7 @@ jobs:
                   NovaMacro.Profile profile = NovaMacro.active();
 
                   nameField = new TextFieldWidget(
-                      textRenderer, c - 100, 43, 200, 20, Text.literal("Macro name")
+                      textRenderer, c - 100, 35, 200, 20, Text.literal("Macro name")
                   );
                   nameField.setMaxLength(32);
                   nameField.setText(profile.name);
@@ -631,97 +631,101 @@ jobs:
                       b -> {
                           NovaMacro.rename(nameField.getText());
                           refresh();
-                      }).dimensions(c - 100, 67, 95, 20).build());
+                      }).dimensions(c - 100, 59, 95, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Create New"),
                       b -> {
                           clearCapture();
                           NovaMacro.create();
                           client.setScreen(new NovaMacroScreen(parent));
-                      }).dimensions(c + 5, 67, 95, 20).build());
+                      }).dimensions(c + 5, 59, 95, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("< Previous"),
                       b -> {
                           clearCapture();
                           NovaMacro.select(-1);
                           client.setScreen(new NovaMacroScreen(parent));
-                      }).dimensions(c - 100, 91, 95, 20).build());
+                      }).dimensions(c - 100, 83, 95, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Next >"),
                       b -> {
                           clearCapture();
                           NovaMacro.select(1);
                           client.setScreen(new NovaMacroScreen(parent));
-                      }).dimensions(c + 5, 91, 95, 20).build());
+                      }).dimensions(c + 5, 83, 95, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Delete Macro"),
                       b -> {
                           clearCapture();
                           NovaMacro.delete();
                           client.setScreen(new NovaMacroScreen(parent));
-                      }).dimensions(c - 100, 115, 200, 20).build());
+                      }).dimensions(c - 100, 107, 200, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Capture Keyboard Key"),
                       b -> {
                           captureKey = true;
                           captureMouse = false;
                           captureTrigger = false;
-                      }).dimensions(c - 100, 141, 200, 20).build());
+                      }).dimensions(c - 100, 133, 200, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Capture Mouse Button"),
                       b -> {
                           captureMouse = true;
                           captureKey = false;
                           captureTrigger = false;
-                      }).dimensions(c - 100, 165, 200, 20).build());
+                      }).dimensions(c - 100, 157, 200, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Set Execution Key"),
                       b -> {
                           captureTrigger = true;
                           captureKey = false;
                           captureMouse = false;
-                      }).dimensions(c - 100, 189, 200, 20).build());
+                      }).dimensions(c - 100, 181, 200, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Remove Last"),
                       b -> {
                           NovaMacro.removeLast();
                           refresh();
-                      }).dimensions(c - 100, 213, 95, 20).build());
+                      }).dimensions(c - 100, 205, 95, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Clear Steps"),
                       b -> {
                           NovaMacro.clear();
                           refresh();
-                      }).dimensions(c + 5, 213, 95, 20).build());
+                      }).dimensions(c + 5, 205, 95, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Delay - 1 ms"),
                       b -> {
                           profile.delayMs = Math.max(1, profile.delayMs - 1);
                           NovaConfig.save();
                           refresh();
-                      }).dimensions(c - 100, 237, 95, 20).build());
+                      }).dimensions(c - 100, 229, 95, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Delay + 1 ms"),
                       b -> {
                           profile.delayMs = Math.min(5000, profile.delayMs + 1);
                           NovaConfig.save();
                           refresh();
-                      }).dimensions(c + 5, 237, 95, 20).build());
+                      }).dimensions(c + 5, 229, 95, 20).build());
 
-                  addDrawableChild(ButtonWidget.builder(Text.literal("Play"),
-                      b -> NovaMacro.start())
-                      .dimensions(c - 100, 261, 60, 20).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Play This"),
+                      b -> NovaMacro.start(profile))
+                      .dimensions(c - 100, 253, 95, 20).build());
 
-                  addDrawableChild(ButtonWidget.builder(Text.literal("Stop"),
-                      b -> NovaMacro.stop())
-                      .dimensions(c - 35, 261, 60, 20).build());
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Stop This"),
+                      b -> NovaMacro.stop(profile))
+                      .dimensions(c + 5, 253, 95, 20).build());
+
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Stop All"),
+                      b -> NovaMacro.stopAll())
+                      .dimensions(c - 100, 277, 200, 20).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Back"),
                       b -> {
                           clearCapture();
                           NovaConfig.save();
                           client.setScreen(parent);
-                      }).dimensions(c + 30, 261, 70, 20).build());
+                      }).dimensions(c - 100, 301, 200, 20).build());
               }
 
               static void clearCapture() {
@@ -776,43 +780,41 @@ jobs:
 
                   context.fill(0, 0, width, height, 0xE0101018);
                   context.drawCenteredTextWithShadow(
-                      textRenderer, "MACRO MANAGER", width / 2, 12, 0xFF70D7FF
+                      textRenderer, "MACRO MANAGER", width / 2, 10, 0xFF70D7FF
                   );
 
                   context.drawCenteredTextWithShadow(
                       textRenderer,
                       profile.name + " (" + (NovaMacro.selected + 1)
                           + "/" + NovaMacro.profiles.size() + ")",
-                      width / 2, 30, 0xFFFFFFFF
+                      width / 2, 25, 0xFFFFFFFF
                   );
 
                   context.drawTextWithShadow(
                       textRenderer,
-                      "Execution key: " + profile.triggerKey,
-                      width / 2 - 100, 285, 0xFFFFFFFF
-                  );
-
-                  context.drawTextWithShadow(
-                      textRenderer,
-                      "Delay: " + profile.delayMs + " ms",
-                      width / 2 - 100, 298, 0xFFFFFFFF
+                      "Execution key: " + profile.triggerKey
+                          + " | Delay: " + profile.delayMs + " ms",
+                      width / 2 - 100, 326, 0xFFFFFFFF
                   );
 
                   String status = captureKey ? "PRESS A KEY TO ADD"
                       : captureMouse ? "CLICK OUTSIDE BUTTONS TO RECORD"
                       : captureTrigger ? "PRESS EXECUTION KEY"
-                      : NovaMacro.running ? "PLAYING" : "READY";
+                      : profile.running ? "THIS MACRO IS PLAYING"
+                      : "READY";
 
                   context.drawCenteredTextWithShadow(
-                      textRenderer, status, width / 2, 321, 0xFF70D7FF
+                      textRenderer,
+                      status + " | Running: " + NovaMacro.runningCount(),
+                      width / 2, 343, 0xFF70D7FF
                   );
 
-                  int shown = Math.min(5, profile.steps.size());
+                  int shown = Math.min(4, profile.steps.size());
                   for (int i = 0; i < shown; i++) {
                       context.drawTextWithShadow(
                           textRenderer,
                           (i + 1) + ". " + profile.steps.get(i).name,
-                          width / 2 - 100, 345 + i * 12, 0xFFFFFFFF
+                          width / 2 - 100, 363 + i * 12, 0xFFFFFFFF
                       );
                   }
 
@@ -902,16 +904,16 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: nova-utility-1.5.0
-          path: build/libs/nova-utility-1.5.0.jar
+          name: nova-utility-1.6.0
+          path: build/libs/nova-utility-1.6.0.jar
           if-no-files-found: error
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: nova-1.5.${{ github.run_number }}
-          name: Nova Utility 1.5.${{ github.run_number }}
-          files: build/libs/nova-utility-1.5.0.jar
+          tag_name: nova-1.6.${{ github.run_number }}
+          name: Nova Utility 1.6.${{ github.run_number }}
+          files: build/libs/nova-utility-1.6.0.jar
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
