@@ -127,7 +127,6 @@ jobs:
           import net.minecraft.text.Text;
           import net.minecraft.util.hit.BlockHitResult;
           import net.minecraft.util.hit.EntityHitResult;
-          import net.minecraft.util.hit.HitResult;
           import net.minecraft.util.math.BlockPos;
           import net.minecraft.world.World;
           import org.lwjgl.glfw.GLFW;
@@ -146,7 +145,6 @@ jobs:
                   HudRenderCallback.EVENT.register((context, tickCounter) -> {
                       MinecraftClient client = MinecraftClient.getInstance();
                       if (client.player == null) return;
-
                       NovaModules.renderHud(context, client);
                   });
               }
@@ -248,12 +246,12 @@ jobs:
                       updateAutoTool(client);
                   }
 
-                  // Inventory helper status checks are throttled.
-                  // They never move items without an explicit player action.
                   long now = System.currentTimeMillis();
+
                   if (autoTotemEnabled && now - lastTotemCheck > 1000) {
                       lastTotemCheck = now;
                   }
+
                   if (autoArmorEnabled && now - lastArmorCheck > 1000) {
                       lastArmorCheck = now;
                   }
@@ -265,6 +263,7 @@ jobs:
                   boolean left =
                       GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT)
                           == GLFW.GLFW_PRESS;
+
                   boolean right =
                       GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_RIGHT)
                           == GLFW.GLFW_PRESS;
@@ -278,6 +277,7 @@ jobs:
                   previousRight = right;
 
                   long now = System.currentTimeMillis();
+
                   if (now - cpsTimer >= 1000) {
                       cps = clickCount;
                       clickCount = 0;
@@ -310,8 +310,11 @@ jobs:
                   if (world == null) return;
 
                   var state = world.getBlockState(pos);
+
                   float bestSpeed = 1.0f;
-                  int bestSlot = client.player.getInventory().selectedSlot;
+
+                  // FIX: selectedSlot is private in this Minecraft version.
+                  int bestSlot = client.player.getInventory().getSelectedSlot();
 
                   for (int i = 0; i < 9; i++) {
                       ItemStack stack = client.player.getInventory().getStack(i);
@@ -323,7 +326,8 @@ jobs:
                       }
                   }
 
-                  client.player.getInventory().selectedSlot = bestSlot;
+                  // FIX: use the public setter instead of accessing the field.
+                  client.player.getInventory().setSelectedSlot(bestSlot);
               }
 
               static boolean hasTotem(MinecraftClient client) {
@@ -335,8 +339,11 @@ jobs:
 
                   for (int i = 0; i < client.player.getInventory().size(); i++) {
                       if (client.player.getInventory().getStack(i)
-                          .isOf(Items.TOTEM_OF_UNDYING)) return true;
+                          .isOf(Items.TOTEM_OF_UNDYING)) {
+                          return true;
+                      }
                   }
+
                   return false;
               }
 
@@ -352,13 +359,16 @@ jobs:
                   if (NovaMacro.runningCount() > 0) lines++;
                   if (autoTotemEnabled) lines++;
 
-                  context.fill(x - 5, y - 5, x + 150, y + 10 + lines * 12,
-                      0xB0101018);
+                  context.fill(
+                      x - 5, y - 5, x + 150, y + 10 + lines * 12,
+                      0xB0101018
+                  );
 
                   int row = 0;
+
                   context.drawTextWithShadow(
-                      client.textRenderer, "NOVA UTILITY", x, y,
-                      0xFF70D7FF
+                      client.textRenderer, "NOVA UTILITY",
+                      x, y, 0xFF70D7FF
                   );
                   row++;
 
@@ -394,18 +404,23 @@ jobs:
                           "Totem: " + (hasTotem(client) ? "AVAILABLE" : "NONE FOUND"),
                           x, y + row * 12, 0xFFFFFFFF
                       );
+                      row++;
                   }
 
                   if (targetHudEnabled && !targetName.isEmpty()) {
                       int tx = client.getWindow().getScaledWidth() / 2 + 12;
                       int ty = client.getWindow().getScaledHeight() / 2 + 12;
 
-                      context.fill(tx - 4, ty - 4, tx + 125, ty + 25,
-                          0xB0101018);
-                      context.drawTextWithShadow(
-                          client.textRenderer, targetName, tx, ty,
-                          0xFF70D7FF
+                      context.fill(
+                          tx - 4, ty - 4, tx + 125, ty + 25,
+                          0xB0101018
                       );
+
+                      context.drawTextWithShadow(
+                          client.textRenderer, targetName,
+                          tx, ty, 0xFF70D7FF
+                      );
+
                       context.drawTextWithShadow(
                           client.textRenderer,
                           String.format(Locale.ROOT, "Health: %.1f", targetHealth),
@@ -475,14 +490,19 @@ jobs:
               static int selected;
 
               static Profile active() {
-                  if (profiles.isEmpty()) profiles.add(new Profile("Macro 1"));
+                  if (profiles.isEmpty()) {
+                      profiles.add(new Profile("Macro 1"));
+                  }
+
                   selected = Math.max(0, Math.min(selected, profiles.size() - 1));
                   return profiles.get(selected);
               }
 
               static int runningCount() {
                   int count = 0;
-                  for (Profile p : profiles) if (p.running) count++;
+                  for (Profile p : profiles) {
+                      if (p.running) count++;
+                  }
                   return count;
               }
 
@@ -505,6 +525,7 @@ jobs:
                       profiles.remove(p);
                       selected = Math.min(selected, profiles.size() - 1);
                   }
+
                   NovaConfig.save();
               }
 
@@ -521,7 +542,11 @@ jobs:
               static void addKey(int code) {
                   String name = GLFW.glfwGetKeyName(code, 0);
                   if (name == null) name = "Key " + code;
-                  active().steps.add(new Step(false, code, name.toUpperCase()));
+
+                  active().steps.add(
+                      new Step(false, code, name.toUpperCase())
+                  );
+
                   NovaConfig.save();
               }
 
@@ -532,13 +557,16 @@ jobs:
                       case 2 -> "Middle Click";
                       default -> "Mouse " + code;
                   };
+
                   active().steps.add(new Step(true, code, name));
                   NovaConfig.save();
               }
 
               static void removeLast() {
                   Profile p = active();
-                  if (!p.steps.isEmpty()) p.steps.remove(p.steps.size() - 1);
+                  if (!p.steps.isEmpty()) {
+                      p.steps.remove(p.steps.size() - 1);
+                  }
                   NovaConfig.save();
               }
 
@@ -566,12 +594,15 @@ jobs:
                       KeyBinding.setKeyPressed(p.heldKey, false);
                       p.heldKey = null;
                   }
+
                   p.running = false;
                   p.index = 0;
               }
 
               static void stopAll() {
-                  for (Profile p : profiles) stop(p);
+                  for (Profile p : profiles) {
+                      stop(p);
+                  }
               }
 
               static void tick(MinecraftClient client) {
@@ -603,7 +634,8 @@ jobs:
                       KeyBinding.setKeyPressed(p.heldKey, true);
                       KeyBinding.onKeyPressed(p.heldKey);
 
-                      p.nextAction = now + Math.max(1, p.delayMs) * 1_000_000L;
+                      p.nextAction =
+                          now + Math.max(1, p.delayMs) * 1_000_000L;
                   }
               }
           }
@@ -622,71 +654,104 @@ jobs:
                           props.load(in);
 
                           NovaModules.brightEnabled = Boolean.parseBoolean(
-                              props.getProperty("bright", "false"));
+                              props.getProperty("bright", "false")
+                          );
                           NovaModules.sprintEnabled = Boolean.parseBoolean(
-                              props.getProperty("sprint", "false"));
+                              props.getProperty("sprint", "false")
+                          );
                           NovaModules.hudEnabled = Boolean.parseBoolean(
-                              props.getProperty("hud", "true"));
+                              props.getProperty("hud", "true")
+                          );
+
                           NovaModules.hudX = Integer.parseInt(
-                              props.getProperty("hudX", "8"));
+                              props.getProperty("hudX", "8")
+                          );
                           NovaModules.hudY = Integer.parseInt(
-                              props.getProperty("hudY", "8"));
+                              props.getProperty("hudY", "8")
+                          );
 
                           NovaModules.autoToolEnabled = Boolean.parseBoolean(
-                              props.getProperty("autoTool", "false"));
+                              props.getProperty("autoTool", "false")
+                          );
                           NovaModules.targetHudEnabled = Boolean.parseBoolean(
-                              props.getProperty("targetHud", "true"));
+                              props.getProperty("targetHud", "true")
+                          );
                           NovaModules.cpsEnabled = Boolean.parseBoolean(
-                              props.getProperty("cps", "true"));
+                              props.getProperty("cps", "true")
+                          );
                           NovaModules.velocityMonitorEnabled = Boolean.parseBoolean(
-                              props.getProperty("velocityMonitor", "false"));
+                              props.getProperty("velocityMonitor", "false")
+                          );
                           NovaModules.autoTotemEnabled = Boolean.parseBoolean(
-                              props.getProperty("autoTotem", "false"));
+                              props.getProperty("autoTotem", "false")
+                          );
                           NovaModules.autoArmorEnabled = Boolean.parseBoolean(
-                              props.getProperty("autoArmor", "false"));
+                              props.getProperty("autoArmor", "false")
+                          );
                           NovaModules.crystalPracticeEnabled = Boolean.parseBoolean(
-                              props.getProperty("crystalPractice", "false"));
+                              props.getProperty("crystalPractice", "false")
+                          );
 
                           int count = Integer.parseInt(
-                              props.getProperty("macro.count", "0"));
+                              props.getProperty("macro.count", "0")
+                          );
 
                           for (int i = 0; i < count; i++) {
                               String prefix = "macro." + i + ".";
+
                               NovaMacro.Profile p = new NovaMacro.Profile(
-                                  props.getProperty(prefix + "name", "Macro " + (i + 1)));
+                                  props.getProperty(
+                                      prefix + "name", "Macro " + (i + 1)
+                                  )
+                              );
 
                               p.triggerKey = Integer.parseInt(
-                                  props.getProperty(prefix + "trigger", "295"));
-                              p.delayMs = Math.max(1, Integer.parseInt(
-                                  props.getProperty(prefix + "delay", "100")));
+                                  props.getProperty(prefix + "trigger", "295")
+                              );
 
-                              String steps = props.getProperty(prefix + "steps", "");
+                              p.delayMs = Math.max(1, Integer.parseInt(
+                                  props.getProperty(prefix + "delay", "100")
+                              ));
+
+                              String steps = props.getProperty(
+                                  prefix + "steps", ""
+                              );
+
                               if (!steps.isBlank()) {
                                   for (String part : steps.split(";")) {
                                       try {
                                           String[] fields = part.split(":");
                                           boolean mouse = fields[0].equals("M");
                                           int code = Integer.parseInt(fields[1]);
+
                                           p.steps.add(new NovaMacro.Step(
-                                              mouse, code,
-                                              mouse ? "Mouse " + code : "Key " + code));
+                                              mouse,
+                                              code,
+                                              mouse ? "Mouse " + code : "Key " + code
+                                          ));
                                       } catch (Exception ignored) {
                                       }
                                   }
                               }
+
                               NovaMacro.profiles.add(p);
                           }
 
                           NovaMacro.selected = Integer.parseInt(
-                              props.getProperty("macro.selected", "0"));
+                              props.getProperty("macro.selected", "0")
+                          );
+
                       } catch (Exception e) {
                           System.err.println("[Nova] Config load failed: " + e);
                       }
                   }
 
                   if (NovaMacro.profiles.isEmpty()) {
-                      NovaMacro.profiles.add(new NovaMacro.Profile("Macro 1"));
+                      NovaMacro.profiles.add(
+                          new NovaMacro.Profile("Macro 1")
+                      );
                   }
+
                   NovaMacro.active();
               }
 
@@ -695,6 +760,7 @@ jobs:
                   file.getParentFile().mkdirs();
 
                   Properties p = new Properties();
+
                   p.setProperty("bright", Boolean.toString(NovaModules.brightEnabled));
                   p.setProperty("sprint", Boolean.toString(NovaModules.sprintEnabled));
                   p.setProperty("hud", Boolean.toString(NovaModules.hudEnabled));
@@ -721,9 +787,13 @@ jobs:
                       p.setProperty(prefix + "delay", Integer.toString(profile.delayMs));
 
                       StringJoiner steps = new StringJoiner(";");
+
                       for (NovaMacro.Step step : profile.steps) {
-                          steps.add((step.mouse ? "M" : "K") + ":" + step.code);
+                          steps.add(
+                              (step.mouse ? "M" : "K") + ":" + step.code
+                          );
                       }
+
                       p.setProperty(prefix + "steps", steps.toString());
                   }
 
@@ -768,9 +838,16 @@ jobs:
               @Override
               public void render(DrawContext context, int mx, int my, float delta) {
                   context.fill(0, 0, width, height, 0xE0101018);
-                  context.fill(width / 2 - 115, 25, width / 2 + 115, 55, 0xFF202C3A);
+                  context.fill(
+                      width / 2 - 115, 25, width / 2 + 115, 55,
+                      0xFF202C3A
+                  );
+
                   context.drawCenteredTextWithShadow(
-                      textRenderer, "NOVA UTILITY 1.7.0", width / 2, 35, 0xFF70D7FF);
+                      textRenderer, "NOVA UTILITY 1.7.0",
+                      width / 2, 35, 0xFF70D7FF
+                  );
+
                   super.render(context, mx, my, delta);
               }
 
@@ -790,16 +867,26 @@ jobs:
 
               void toggle(String name) {
                   switch (name) {
-                      case "bright" -> NovaModules.brightEnabled = !NovaModules.brightEnabled;
-                      case "sprint" -> NovaModules.sprintEnabled = !NovaModules.sprintEnabled;
-                      case "autoTool" -> NovaModules.autoToolEnabled = !NovaModules.autoToolEnabled;
-                      case "target" -> NovaModules.targetHudEnabled = !NovaModules.targetHudEnabled;
-                      case "cps" -> NovaModules.cpsEnabled = !NovaModules.cpsEnabled;
-                      case "velocity" -> NovaModules.velocityMonitorEnabled = !NovaModules.velocityMonitorEnabled;
-                      case "totem" -> NovaModules.autoTotemEnabled = !NovaModules.autoTotemEnabled;
-                      case "armor" -> NovaModules.autoArmorEnabled = !NovaModules.autoArmorEnabled;
-                      case "crystal" -> NovaModules.crystalPracticeEnabled = !NovaModules.crystalPracticeEnabled;
+                      case "bright" ->
+                          NovaModules.brightEnabled = !NovaModules.brightEnabled;
+                      case "sprint" ->
+                          NovaModules.sprintEnabled = !NovaModules.sprintEnabled;
+                      case "autoTool" ->
+                          NovaModules.autoToolEnabled = !NovaModules.autoToolEnabled;
+                      case "target" ->
+                          NovaModules.targetHudEnabled = !NovaModules.targetHudEnabled;
+                      case "cps" ->
+                          NovaModules.cpsEnabled = !NovaModules.cpsEnabled;
+                      case "velocity" ->
+                          NovaModules.velocityMonitorEnabled = !NovaModules.velocityMonitorEnabled;
+                      case "totem" ->
+                          NovaModules.autoTotemEnabled = !NovaModules.autoTotemEnabled;
+                      case "armor" ->
+                          NovaModules.autoArmorEnabled = !NovaModules.autoArmorEnabled;
+                      case "crystal" ->
+                          NovaModules.crystalPracticeEnabled = !NovaModules.crystalPracticeEnabled;
                   }
+
                   NovaConfig.save();
                   client.setScreen(new NovaModulesScreen(parent));
               }
@@ -807,21 +894,38 @@ jobs:
               void addToggle(String label, String key, boolean enabled, int y) {
                   addDrawableChild(ButtonWidget.builder(
                       Text.literal(label + ": " + (enabled ? "ON" : "OFF")),
-                      b -> toggle(key))
-                      .dimensions(width / 2 - 110, y, 220, 22).build());
+                      b -> toggle(key)
+                  ).dimensions(width / 2 - 110, y, 220, 22).build());
               }
 
               @Override
               protected void init() {
                   int y = 55;
-                  addToggle("Fullbright", "bright", NovaModules.brightEnabled, y); y += 25;
-                  addToggle("Sprint Assist", "sprint", NovaModules.sprintEnabled, y); y += 25;
-                  addToggle("Auto Tool", "autoTool", NovaModules.autoToolEnabled, y); y += 25;
-                  addToggle("Target HUD", "target", NovaModules.targetHudEnabled, y); y += 25;
-                  addToggle("CPS Counter", "cps", NovaModules.cpsEnabled, y); y += 25;
-                  addToggle("Velocity Monitor", "velocity", NovaModules.velocityMonitorEnabled, y); y += 25;
-                  addToggle("Totem Reminder", "totem", NovaModules.autoTotemEnabled, y); y += 25;
-                  addToggle("Armor Helper", "armor", NovaModules.autoArmorEnabled, y); y += 25;
+
+                  addToggle("Fullbright", "bright", NovaModules.brightEnabled, y);
+                  y += 25;
+
+                  addToggle("Sprint Assist", "sprint", NovaModules.sprintEnabled, y);
+                  y += 25;
+
+                  addToggle("Auto Tool", "autoTool", NovaModules.autoToolEnabled, y);
+                  y += 25;
+
+                  addToggle("Target HUD", "target", NovaModules.targetHudEnabled, y);
+                  y += 25;
+
+                  addToggle("CPS Counter", "cps", NovaModules.cpsEnabled, y);
+                  y += 25;
+
+                  addToggle("Velocity Monitor", "velocity", NovaModules.velocityMonitorEnabled, y);
+                  y += 25;
+
+                  addToggle("Totem Reminder", "totem", NovaModules.autoTotemEnabled, y);
+                  y += 25;
+
+                  addToggle("Armor Helper", "armor", NovaModules.autoArmorEnabled, y);
+                  y += 25;
+
                   addToggle("Crystal Practice", "crystal", NovaModules.crystalPracticeEnabled, y);
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Back"),
@@ -832,8 +936,12 @@ jobs:
               @Override
               public void render(DrawContext context, int mx, int my, float delta) {
                   context.fill(0, 0, width, height, 0xE0101018);
+
                   context.drawCenteredTextWithShadow(
-                      textRenderer, "MODULE MANAGER", width / 2, 25, 0xFF70D7FF);
+                      textRenderer, "MODULE MANAGER",
+                      width / 2, 25, 0xFF70D7FF
+                  );
+
                   super.render(context, mx, my, delta);
               }
 
@@ -862,7 +970,10 @@ jobs:
                   NovaMacro.Profile profile = NovaMacro.active();
 
                   nameField = new TextFieldWidget(
-                      textRenderer, c - 100, 35, 200, 20, Text.literal("Macro name"));
+                      textRenderer, c - 100, 35, 200, 20,
+                      Text.literal("Macro name")
+                  );
+
                   nameField.setMaxLength(32);
                   nameField.setText(profile.name);
                   addDrawableChild(nameField);
@@ -984,7 +1095,9 @@ jobs:
 
                   long window = client.getWindow().getHandle();
 
-                  for (int key = GLFW.GLFW_KEY_SPACE; key <= GLFW.GLFW_KEY_LAST; key++) {
+                  for (int key = GLFW.GLFW_KEY_SPACE;
+                       key <= GLFW.GLFW_KEY_LAST; key++) {
+
                       if (GLFW.glfwGetKey(window, key) == GLFW.GLFW_PRESS) {
                           if (captureTrigger) {
                               NovaMacro.active().triggerKey = key;
@@ -1008,29 +1121,36 @@ jobs:
                       NovaMacro.addMouse(click.button());
                       return true;
                   }
+
                   return handled;
               }
 
               @Override
               public void render(DrawContext context, int mx, int my, float delta) {
                   captureInput();
+
                   NovaMacro.Profile profile = NovaMacro.active();
 
                   context.fill(0, 0, width, height, 0xE0101018);
+
                   context.drawCenteredTextWithShadow(
-                      textRenderer, "MACRO MANAGER", width / 2, 10, 0xFF70D7FF);
+                      textRenderer, "MACRO MANAGER",
+                      width / 2, 10, 0xFF70D7FF
+                  );
 
                   context.drawCenteredTextWithShadow(
                       textRenderer,
                       profile.name + " (" + (NovaMacro.selected + 1)
                           + "/" + NovaMacro.profiles.size() + ")",
-                      width / 2, 25, 0xFFFFFFFF);
+                      width / 2, 25, 0xFFFFFFFF
+                  );
 
                   context.drawTextWithShadow(
                       textRenderer,
                       "Execution key: " + profile.triggerKey
                           + " | Delay: " + profile.delayMs + " ms",
-                      width / 2 - 100, 326, 0xFFFFFFFF);
+                      width / 2 - 100, 326, 0xFFFFFFFF
+                  );
 
                   String status = captureKey ? "PRESS A KEY TO ADD"
                       : captureMouse ? "CLICK OUTSIDE BUTTONS TO RECORD"
@@ -1041,14 +1161,17 @@ jobs:
                   context.drawCenteredTextWithShadow(
                       textRenderer,
                       status + " | Running: " + NovaMacro.runningCount(),
-                      width / 2, 343, 0xFF70D7FF);
+                      width / 2, 343, 0xFF70D7FF
+                  );
 
                   int shown = Math.min(4, profile.steps.size());
+
                   for (int i = 0; i < shown; i++) {
                       context.drawTextWithShadow(
                           textRenderer,
                           (i + 1) + ". " + profile.steps.get(i).name,
-                          width / 2 - 100, 363 + i * 12, 0xFFFFFFFF);
+                          width / 2 - 100, 363 + i * 12, 0xFFFFFFFF
+                      );
                   }
 
                   super.render(context, mx, my, delta);
@@ -1116,10 +1239,13 @@ jobs:
               @Override
               public void render(DrawContext context, int mx, int my, float delta) {
                   context.fill(0, 0, width, height, 0xE0101018);
+
                   context.drawCenteredTextWithShadow(
                       textRenderer,
                       "HUD POSITION: " + NovaModules.hudX + ", " + NovaModules.hudY,
-                      width / 2, 35, 0xFF70D7FF);
+                      width / 2, 35, 0xFF70D7FF
+                  );
+
                   super.render(context, mx, my, delta);
               }
 
