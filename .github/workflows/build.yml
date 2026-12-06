@@ -50,7 +50,7 @@ jobs:
           }
 
           group = 'com.nova'
-          version = '1.3.0'
+          version = '1.4.0'
 
           base {
               archivesName = 'nova-utility'
@@ -80,7 +80,7 @@ jobs:
           }
 
           tasks.named('remapJar') {
-              archiveFileName = 'nova-utility-1.3.0.jar'
+              archiveFileName = 'nova-utility-1.4.0.jar'
           }
           EOF
 
@@ -88,7 +88,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "nova",
-            "version": "1.3.0",
+            "version": "1.4.0",
             "name": "Nova Utility",
             "description": "Customizable client-side utility mod",
             "environment": "client",
@@ -115,6 +115,7 @@ jobs:
           import net.minecraft.client.MinecraftClient;
           import net.minecraft.client.gui.DrawContext;
           import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.client.gui.Click;
           import net.minecraft.client.gui.widget.ButtonWidget;
           import net.minecraft.client.option.KeyBinding;
           import net.minecraft.client.util.InputUtil;
@@ -122,8 +123,6 @@ jobs:
           import org.lwjgl.glfw.GLFW;
 
           public class NovaClient implements ClientModInitializer {
-              static final String PREFIX = "[Nova] ";
-
               @Override
               public void onInitializeClient() {
                   NovaConfig.load();
@@ -251,7 +250,7 @@ jobs:
                       NovaModules.hudY = Integer.parseInt(p.getProperty("hudY", "8"));
 
                       NovaMacro.delayMs = Math.max(
-                          50, Integer.parseInt(p.getProperty("delayMs", "100"))
+                          1, Integer.parseInt(p.getProperty("delayMs", "100"))
                       );
 
                       NovaMacro.triggerKey = Integer.parseInt(
@@ -374,8 +373,7 @@ jobs:
                       KeyBinding.setKeyPressed(heldKey, false);
                       heldKey = null;
                       index++;
-                      nextAction = now + delayMs * 1_000_000L;
-                      return;
+                      nextAction = now;
                   }
 
                   if (index >= steps.size()) {
@@ -389,7 +387,7 @@ jobs:
                   KeyBinding.setKeyPressed(heldKey, true);
                   KeyBinding.onKeyPressed(heldKey);
 
-                  nextAction = now + Math.max(50, delayMs) * 1_000_000L;
+                  nextAction = now + Math.max(1, delayMs) * 1_000_000L;
               }
 
               static String serialize() {
@@ -515,7 +513,6 @@ jobs:
               static boolean captureKey;
               static boolean captureMouse;
               static boolean captureTrigger;
-              static boolean wasCaptured;
 
               NovaMacroScreen(Screen parent) {
                   super(Text.literal("Macro Creator"));
@@ -531,7 +528,6 @@ jobs:
                           captureKey = true;
                           captureMouse = false;
                           captureTrigger = false;
-                          wasCaptured = false;
                       }).dimensions(c - 105, 55, 210, 22).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Capture Mouse Button"),
@@ -539,7 +535,6 @@ jobs:
                           captureMouse = true;
                           captureKey = false;
                           captureTrigger = false;
-                          wasCaptured = false;
                       }).dimensions(c - 105, 81, 210, 22).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Set Execution Key"),
@@ -547,7 +542,6 @@ jobs:
                           captureTrigger = true;
                           captureKey = false;
                           captureMouse = false;
-                          wasCaptured = false;
                       }).dimensions(c - 105, 107, 210, 22).build());
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Remove Last Step"),
@@ -562,16 +556,16 @@ jobs:
                           refresh();
                       }).dimensions(c + 5, 133, 100, 22).build());
 
-                  addDrawableChild(ButtonWidget.builder(Text.literal("Delay - 50 ms"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Delay - 1 ms"),
                       b -> {
-                          NovaMacro.delayMs = Math.max(50, NovaMacro.delayMs - 50);
+                          NovaMacro.delayMs = Math.max(1, NovaMacro.delayMs - 1);
                           NovaConfig.save();
                           refresh();
                       }).dimensions(c - 105, 159, 100, 22).build());
 
-                  addDrawableChild(ButtonWidget.builder(Text.literal("Delay + 50 ms"),
+                  addDrawableChild(ButtonWidget.builder(Text.literal("Delay + 1 ms"),
                       b -> {
-                          NovaMacro.delayMs = Math.min(5000, NovaMacro.delayMs + 50);
+                          NovaMacro.delayMs = Math.min(5000, NovaMacro.delayMs + 1);
                           NovaConfig.save();
                           refresh();
                       }).dimensions(c + 5, 159, 100, 22).build());
@@ -599,19 +593,9 @@ jobs:
               }
 
               void captureInput() {
-                  if (!captureKey && !captureMouse && !captureTrigger) return;
+                  if (!captureKey && !captureTrigger) return;
 
                   long window = client.getWindow().getHandle();
-
-                  if (captureMouse) {
-                      for (int button = 0; button <= GLFW.GLFW_MOUSE_BUTTON_LAST; button++) {
-                          if (GLFW.glfwGetMouseButton(window, button) == GLFW.GLFW_PRESS) {
-                              captureMouse = false;
-                              NovaMacro.addMouse(button);
-                              return;
-                          }
-                      }
-                  }
 
                   if (captureKey || captureTrigger) {
                       for (int key = GLFW.GLFW_KEY_SPACE; key <= GLFW.GLFW_KEY_LAST; key++) {
@@ -628,6 +612,19 @@ jobs:
                           }
                       }
                   }
+              }
+
+              @Override
+              public boolean mouseClicked(Click click, boolean doubled) {
+                  boolean handled = super.mouseClicked(click, doubled);
+
+                  if (captureMouse && !handled) {
+                      captureMouse = false;
+                      NovaMacro.addMouse(click.button());
+                      return true;
+                  }
+
+                  return handled;
               }
 
               @Override
@@ -755,16 +752,16 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: nova-utility-1.3.0
-          path: build/libs/nova-utility-1.3.0.jar
+          name: nova-utility-1.4.0
+          path: build/libs/nova-utility-1.4.0.jar
           if-no-files-found: error
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: nova-1.3.${{ github.run_number }}
-          name: Nova Utility 1.3.${{ github.run_number }}
-          files: build/libs/nova-utility-1.3.0.jar
+          tag_name: nova-1.4.${{ github.run_number }}
+          name: Nova Utility 1.4.${{ github.run_number }}
+          files: build/libs/nova-utility-1.4.0.jar
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
