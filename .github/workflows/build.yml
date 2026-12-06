@@ -50,7 +50,7 @@ jobs:
           }
 
           group = 'com.nova'
-          version = '1.7.0'
+          version = '1.8.0'
 
           base {
               archivesName = 'nova-utility'
@@ -80,7 +80,7 @@ jobs:
           }
 
           tasks.named('remapJar') {
-              archiveFileName = 'nova-utility-1.7.0.jar'
+              archiveFileName = 'nova-utility-1.8.0.jar'
           }
           EOF
 
@@ -88,7 +88,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "nova",
-            "version": "1.7.0",
+            "version": "1.8.0",
             "name": "Nova Utility",
             "description": "Client-side utility mod with modules and simultaneous macros",
             "environment": "client",
@@ -112,10 +112,13 @@ jobs:
           import net.fabricmc.api.ClientModInitializer;
           import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
           import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+          import net.minecraft.block.Blocks;
+          import net.minecraft.block.RespawnAnchorBlock;
           import net.minecraft.client.MinecraftClient;
           import net.minecraft.client.gui.DrawContext;
           import net.minecraft.client.gui.Click;
           import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.client.gui.screen.ingame.InventoryScreen;
           import net.minecraft.client.gui.widget.ButtonWidget;
           import net.minecraft.client.gui.widget.TextFieldWidget;
           import net.minecraft.client.option.KeyBinding;
@@ -124,6 +127,9 @@ jobs:
           import net.minecraft.entity.LivingEntity;
           import net.minecraft.item.ItemStack;
           import net.minecraft.item.Items;
+          import net.minecraft.screen.ScreenHandler;
+          import net.minecraft.screen.slot.Slot;
+          import net.minecraft.screen.slot.SlotActionType;
           import net.minecraft.text.Text;
           import net.minecraft.util.hit.BlockHitResult;
           import net.minecraft.util.hit.EntityHitResult;
@@ -194,8 +200,11 @@ jobs:
               static boolean cpsEnabled = true;
               static boolean velocityMonitorEnabled;
               static boolean autoTotemEnabled;
+              static boolean hoverTotemEnabled;
               static boolean autoArmorEnabled;
               static boolean crystalPracticeEnabled;
+              static boolean autoAnchorEnabled;
+              static boolean autoCrystalEnabled;
 
               static int hudX = 8;
               static int hudY = 8;
@@ -212,6 +221,9 @@ jobs:
               static String targetName = "";
               static float targetHealth = 0;
               static double motion = 0;
+
+              static String anchorStatus = "Not looking at an anchor";
+              static String crystalStatus = "Not looking at obsidian";
 
               static long lastTotemCheck;
               static long lastArmorCheck;
@@ -246,11 +258,23 @@ jobs:
                       updateAutoTool(client);
                   }
 
-                  long now = System.currentTimeMillis();
-
-                  if (autoTotemEnabled && now - lastTotemCheck > 1000) {
-                      lastTotemCheck = now;
+                  if (autoTotemEnabled && client.currentScreen == null) {
+                      updateAutoTotem(client);
                   }
+
+                  if (hoverTotemEnabled) {
+                      updateHoverTotem(client);
+                  }
+
+                  if (autoAnchorEnabled) {
+                      updateAnchorStatus(client);
+                  }
+
+                  if (autoCrystalEnabled) {
+                      updateCrystalStatus(client);
+                  }
+
+                  long now = System.currentTimeMillis();
 
                   if (autoArmorEnabled && now - lastArmorCheck > 1000) {
                       lastArmorCheck = now;
@@ -310,10 +334,8 @@ jobs:
                   if (world == null) return;
 
                   var state = world.getBlockState(pos);
-
                   float bestSpeed = 1.0f;
 
-                  // FIX: selectedSlot is private in this Minecraft version.
                   int bestSlot = client.player.getInventory().getSelectedSlot();
 
                   for (int i = 0; i < 9; i++) {
@@ -326,8 +348,124 @@ jobs:
                       }
                   }
 
-                  // FIX: use the public setter instead of accessing the field.
                   client.player.getInventory().setSelectedSlot(bestSlot);
+              }
+
+              static void updateAutoTotem(MinecraftClient client) {
+                  if (client.player == null || client.interactionManager == null) return;
+
+                  if (client.player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING)) {
+                      return;
+                  }
+
+                  ScreenHandler handler = client.player.currentScreenHandler;
+
+                  for (int i = 0; i < handler.slots.size(); i++) {
+                      Slot slot = handler.slots.get(i);
+
+                      if (slot.id < 9 || slot.id > 44) continue;
+
+                      if (slot.getStack().isOf(Items.TOTEM_OF_UNDYING)) {
+                          client.interactionManager.clickSlot(
+                              handler.syncId,
+                              slot.id,
+                              40,
+                              SlotActionType.SWAP,
+                              client.player
+                          );
+                          return;
+                      }
+                  }
+              }
+
+              static void updateHoverTotem(MinecraftClient client) {
+                  if (!(client.currentScreen instanceof InventoryScreen)) return;
+                  if (client.player == null || client.interactionManager == null) return;
+
+                  if (!client.player.getOffHandStack().isEmpty()) return;
+
+                  ScreenHandler handler = client.player.currentScreenHandler;
+
+                  double mouseX = client.mouse.getX()
+                      * client.getWindow().getScaledWidth()
+                      / client.getWindow().getWidth();
+
+                  double mouseY = client.mouse.getY()
+                      * client.getWindow().getScaledHeight()
+                      / client.getWindow().getHeight();
+
+                  int left = (client.getWindow().getScaledWidth() - 176) / 2;
+                  int top = (client.getWindow().getScaledHeight() - 166) / 2;
+
+                  for (Slot slot : handler.slots) {
+                      if (slot.id < 9 || slot.id > 44) continue;
+
+                      int x1 = left + slot.x;
+                      int y1 = top + slot.y;
+
+                      boolean hovering =
+                          mouseX >= x1 && mouseX < x1 + 16
+                          && mouseY >= y1 && mouseY < y1 + 16;
+
+                      if (hovering
+                          && slot.getStack().isOf(Items.TOTEM_OF_UNDYING)) {
+
+                          client.interactionManager.clickSlot(
+                              handler.syncId,
+                              slot.id,
+                              40,
+                              SlotActionType.SWAP,
+                              client.player
+                          );
+                          return;
+                      }
+                  }
+              }
+
+              static void updateAnchorStatus(MinecraftClient client) {
+                  anchorStatus = "Not looking at an anchor";
+
+                  if (!(client.crosshairTarget instanceof BlockHitResult hit)) return;
+
+                  BlockPos pos = hit.getBlockPos();
+                  var state = client.world.getBlockState(pos);
+
+                  if (!state.isOf(Blocks.RESPAWN_ANCHOR)) return;
+
+                  int charges = state.get(RespawnAnchorBlock.CHARGES);
+
+                  if (charges == 0) {
+                      boolean glowstone = false;
+
+                      for (int i = 0; i < 9; i++) {
+                          if (client.player.getInventory().getStack(i)
+                              .isOf(Items.GLOWSTONE)) {
+                              glowstone = true;
+                              break;
+                          }
+                      }
+
+                      anchorStatus = glowstone
+                          ? "Anchor ready - glowstone available"
+                          : "Anchor needs glowstone";
+                  } else {
+                      anchorStatus = "Anchor charges: " + charges + "/4";
+                  }
+              }
+
+              static void updateCrystalStatus(MinecraftClient client) {
+                  crystalStatus = "Not looking at obsidian";
+
+                  if (!(client.crosshairTarget instanceof BlockHitResult hit)) return;
+
+                  if (!client.world.getBlockState(hit.getBlockPos())
+                      .isOf(Blocks.OBSIDIAN)) return;
+
+                  if (client.player.getMainHandStack().isOf(Items.END_CRYSTAL)) {
+                      crystalStatus = "Obsidian + crystal ready";
+                  } else {
+                      crystalStatus = "Obsidian detected - hold a crystal";
+                  }
               }
 
               static boolean hasTotem(MinecraftClient client) {
@@ -358,9 +496,11 @@ jobs:
                   if (velocityMonitorEnabled) lines++;
                   if (NovaMacro.runningCount() > 0) lines++;
                   if (autoTotemEnabled) lines++;
+                  if (autoAnchorEnabled) lines++;
+                  if (autoCrystalEnabled) lines++;
 
                   context.fill(
-                      x - 5, y - 5, x + 150, y + 10 + lines * 12,
+                      x - 5, y - 5, x + 190, y + 10 + lines * 12,
                       0xB0101018
                   );
 
@@ -407,6 +547,24 @@ jobs:
                       row++;
                   }
 
+                  if (autoAnchorEnabled) {
+                      context.drawTextWithShadow(
+                          client.textRenderer,
+                          "Anchor: " + anchorStatus,
+                          x, y + row * 12, 0xFFFFD070
+                      );
+                      row++;
+                  }
+
+                  if (autoCrystalEnabled) {
+                      context.drawTextWithShadow(
+                          client.textRenderer,
+                          "Crystal: " + crystalStatus,
+                          x, y + row * 12, 0xFFFFD070
+                      );
+                      row++;
+                  }
+
                   if (targetHudEnabled && !targetName.isEmpty()) {
                       int tx = client.getWindow().getScaledWidth() / 2 + 12;
                       int ty = client.getWindow().getScaledHeight() / 2 + 12;
@@ -446,8 +604,11 @@ jobs:
                   if (cpsEnabled) count++;
                   if (velocityMonitorEnabled) count++;
                   if (autoTotemEnabled) count++;
+                  if (hoverTotemEnabled) count++;
                   if (autoArmorEnabled) count++;
                   if (crystalPracticeEnabled) count++;
+                  if (autoAnchorEnabled) count++;
+                  if (autoCrystalEnabled) count++;
                   return count;
               }
           }
@@ -685,11 +846,20 @@ jobs:
                           NovaModules.autoTotemEnabled = Boolean.parseBoolean(
                               props.getProperty("autoTotem", "false")
                           );
+                          NovaModules.hoverTotemEnabled = Boolean.parseBoolean(
+                              props.getProperty("hoverTotem", "false")
+                          );
                           NovaModules.autoArmorEnabled = Boolean.parseBoolean(
                               props.getProperty("autoArmor", "false")
                           );
                           NovaModules.crystalPracticeEnabled = Boolean.parseBoolean(
                               props.getProperty("crystalPractice", "false")
+                          );
+                          NovaModules.autoAnchorEnabled = Boolean.parseBoolean(
+                              props.getProperty("autoAnchor", "false")
+                          );
+                          NovaModules.autoCrystalEnabled = Boolean.parseBoolean(
+                              props.getProperty("autoCrystal", "false")
                           );
 
                           int count = Integer.parseInt(
@@ -772,8 +942,11 @@ jobs:
                   p.setProperty("cps", Boolean.toString(NovaModules.cpsEnabled));
                   p.setProperty("velocityMonitor", Boolean.toString(NovaModules.velocityMonitorEnabled));
                   p.setProperty("autoTotem", Boolean.toString(NovaModules.autoTotemEnabled));
+                  p.setProperty("hoverTotem", Boolean.toString(NovaModules.hoverTotemEnabled));
                   p.setProperty("autoArmor", Boolean.toString(NovaModules.autoArmorEnabled));
                   p.setProperty("crystalPractice", Boolean.toString(NovaModules.crystalPracticeEnabled));
+                  p.setProperty("autoAnchor", Boolean.toString(NovaModules.autoAnchorEnabled));
+                  p.setProperty("autoCrystal", Boolean.toString(NovaModules.autoCrystalEnabled));
 
                   p.setProperty("macro.count", Integer.toString(NovaMacro.profiles.size()));
                   p.setProperty("macro.selected", Integer.toString(NovaMacro.selected));
@@ -844,7 +1017,7 @@ jobs:
                   );
 
                   context.drawCenteredTextWithShadow(
-                      textRenderer, "NOVA UTILITY 1.7.0",
+                      textRenderer, "NOVA UTILITY 1.8.0",
                       width / 2, 35, 0xFF70D7FF
                   );
 
@@ -881,10 +1054,16 @@ jobs:
                           NovaModules.velocityMonitorEnabled = !NovaModules.velocityMonitorEnabled;
                       case "totem" ->
                           NovaModules.autoTotemEnabled = !NovaModules.autoTotemEnabled;
+                      case "hoverTotem" ->
+                          NovaModules.hoverTotemEnabled = !NovaModules.hoverTotemEnabled;
                       case "armor" ->
                           NovaModules.autoArmorEnabled = !NovaModules.autoArmorEnabled;
                       case "crystal" ->
                           NovaModules.crystalPracticeEnabled = !NovaModules.crystalPracticeEnabled;
+                      case "anchor" ->
+                          NovaModules.autoAnchorEnabled = !NovaModules.autoAnchorEnabled;
+                      case "autoCrystal" ->
+                          NovaModules.autoCrystalEnabled = !NovaModules.autoCrystalEnabled;
                   }
 
                   NovaConfig.save();
@@ -900,37 +1079,46 @@ jobs:
 
               @Override
               protected void init() {
-                  int y = 55;
+                  int y = 35;
 
                   addToggle("Fullbright", "bright", NovaModules.brightEnabled, y);
-                  y += 25;
+                  y += 24;
 
                   addToggle("Sprint Assist", "sprint", NovaModules.sprintEnabled, y);
-                  y += 25;
+                  y += 24;
 
                   addToggle("Auto Tool", "autoTool", NovaModules.autoToolEnabled, y);
-                  y += 25;
+                  y += 24;
 
                   addToggle("Target HUD", "target", NovaModules.targetHudEnabled, y);
-                  y += 25;
+                  y += 24;
 
                   addToggle("CPS Counter", "cps", NovaModules.cpsEnabled, y);
-                  y += 25;
+                  y += 24;
 
                   addToggle("Velocity Monitor", "velocity", NovaModules.velocityMonitorEnabled, y);
-                  y += 25;
+                  y += 24;
 
-                  addToggle("Totem Reminder", "totem", NovaModules.autoTotemEnabled, y);
-                  y += 25;
+                  addToggle("Auto Totem", "totem", NovaModules.autoTotemEnabled, y);
+                  y += 24;
+
+                  addToggle("Hover Totem", "hoverTotem", NovaModules.hoverTotemEnabled, y);
+                  y += 24;
 
                   addToggle("Armor Helper", "armor", NovaModules.autoArmorEnabled, y);
-                  y += 25;
+                  y += 24;
 
                   addToggle("Crystal Practice", "crystal", NovaModules.crystalPracticeEnabled, y);
+                  y += 24;
+
+                  addToggle("Auto Anchor Indicator", "anchor", NovaModules.autoAnchorEnabled, y);
+                  y += 24;
+
+                  addToggle("Auto Crystal Indicator", "autoCrystal", NovaModules.autoCrystalEnabled, y);
 
                   addDrawableChild(ButtonWidget.builder(Text.literal("Back"),
                       b -> client.setScreen(parent))
-                      .dimensions(width / 2 - 110, height - 32, 220, 22).build());
+                      .dimensions(width / 2 - 110, height - 28, 220, 22).build());
               }
 
               @Override
@@ -939,7 +1127,7 @@ jobs:
 
                   context.drawCenteredTextWithShadow(
                       textRenderer, "MODULE MANAGER",
-                      width / 2, 25, 0xFF70D7FF
+                      width / 2, 15, 0xFF70D7FF
                   );
 
                   super.render(context, mx, my, delta);
@@ -1262,16 +1450,16 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: nova-utility-1.7.0
-          path: build/libs/nova-utility-1.7.0.jar
+          name: nova-utility-1.8.0
+          path: build/libs/nova-utility-1.8.0.jar
           if-no-files-found: error
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: nova-1.7.${{ github.run_number }}
-          name: Nova Utility 1.7.${{ github.run_number }}
-          files: build/libs/nova-utility-1.7.0.jar
+          tag_name: nova-1.8.${{ github.run_number }}
+          name: Nova Utility 1.8.${{ github.run_number }}
+          files: build/libs/nova-utility-1.8.0.jar
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
